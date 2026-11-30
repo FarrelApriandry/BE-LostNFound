@@ -1,0 +1,32 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+build/
+
+# Environment variables
+.env
+.env.*
+!.env.example
+
+# Database migrations generated locally
+drizzle/
+
+# Local uploaded files (dev fallback)
+uploads/
+
+# Logs & temporary files
+*.log
+npm-debug.log*
+yarn-debug.log*
+temp_*
+coverage/
+
+# OS & Editor files
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+.vscode/*
+!.vscode/extensions.json
