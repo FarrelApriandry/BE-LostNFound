@@ -2,11 +2,14 @@ import { Elysia } from "elysia";
 import { cors } from "@elysiajs/cors";
 import { swagger } from "@elysiajs/swagger";
 import { checkDatabaseHealth } from "./db";
-import { apiSuccess, apiError } from "./utils/response";
+import { securityHeaders } from "./middlewares/security.middleware";
+import { authController } from "./modules/auth/auth.controller";
+import { AppError, apiSuccess, apiError } from "./utils/response";
 
 const PORT = Number(process.env.PORT) || 5000;
 
 export const app = new Elysia()
+  .use(securityHeaders)
   .use(
     cors({
       origin: process.env.CORS_ORIGIN || "*",
@@ -21,18 +24,52 @@ export const app = new Elysia()
         info: {
           title: "Lost & Found Kampus API",
           version: "1.0.0",
-          description: "Backend REST API & WebSocket Sistem Informasi Lost & Found Kampus.",
+          description:
+            "REST API & WebSocket backend Sistem Informasi Terpadu Lost & Found Kampus berbasis ElysiaJS, Bun, Drizzle ORM (Neon PostgreSQL), JWT, dan Zod.",
+        },
+        tags: [
+          { name: "Auth", description: "Autentikasi akun civitas & petugas satpam" },
+          { name: "Items", description: "Pelaporan & katalog barang hilang/temuan" },
+          { name: "Security", description: "Pos Satpam, intake fisik, dan relokasi loker" },
+          { name: "Claims", description: "Validasi klaim & BAST Digital + ekspor PDF" },
+          { name: "Admin", description: "KPI monitoring & analisis hotspot" },
+          { name: "Chat", description: "Ruang obrolan & WebSocket real-time" },
+        ],
+        components: {
+          securitySchemes: {
+            bearerAuth: {
+              type: "http",
+              scheme: "bearer",
+              bearerFormat: "JWT",
+            },
+          },
         },
       },
     })
   )
   .onError(({ code, error, set }) => {
+    if (error instanceof AppError) {
+      set.status = error.statusCode;
+      return apiError(error.message, error.details);
+    }
+
     if (code === "NOT_FOUND") {
       set.status = 404;
       return apiError("Endpoint tidak ditemukan.");
     }
+
+    if (code === "VALIDATION" || code === "PARSE") {
+      set.status = 400;
+      return apiError("Validasi request gagal.", (error as Error)?.message);
+    }
+
+    console.error(`[Error] ${code}:`, error);
     set.status = 500;
-    return apiError("Terjadi kesalahan internal pada server.", (error as Error)?.message);
+    const isProd = process.env.NODE_ENV === "production";
+    return apiError(
+      "Terjadi kesalahan internal pada server.",
+      isProd ? undefined : (error as Error)?.message
+    );
   })
   .get("/", () =>
     apiSuccess(
@@ -56,11 +93,17 @@ export const app = new Elysia()
       uptime: process.uptime(),
       timestamp: new Date().toISOString(),
     });
-  });
+  })
+  .group("/api", (api) => api.use(authController));
 
 if (import.meta.main) {
   app.listen(PORT);
-  console.log(`\n🦊 Lost & Found API berjalan di http://${app.server?.hostname}:${app.server?.port}`);
+  console.log(
+    `\n🦊 Lost & Found API siap di: http://${app.server?.hostname}:${app.server?.port}`
+  );
+  console.log(
+    `📚 Swagger OpenAPI docs: http://${app.server?.hostname}:${app.server?.port}/swagger\n`
+  );
 }
 
 export type App = typeof app;
