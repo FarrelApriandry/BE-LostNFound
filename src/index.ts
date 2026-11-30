@@ -4,6 +4,9 @@ import { swagger } from "@elysiajs/swagger";
 import { checkDatabaseHealth } from "./db";
 import { securityHeaders } from "./middlewares/security.middleware";
 import { authController } from "./modules/auth/auth.controller";
+import { itemsController } from "./modules/items/items.controller";
+import { securityController } from "./modules/security/security.controller";
+import { uploadsController } from "./modules/uploads/uploads.controller";
 import { AppError, apiSuccess, apiError } from "./utils/response";
 
 const PORT = Number(process.env.PORT) || 5000;
@@ -94,7 +97,13 @@ export const app = new Elysia()
       timestamp: new Date().toISOString(),
     });
   })
-  .group("/api", (api) => api.use(authController));
+  .group("/api", (api) =>
+    api
+      .use(authController)
+      .use(uploadsController)
+      .use(itemsController)
+      .use(securityController)
+  );
 
 if (import.meta.main) {
   app.listen(PORT);
