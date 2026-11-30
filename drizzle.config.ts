@@ -8,6 +8,6 @@ export default defineConfig({
   out: "./drizzle",
   dialect: "postgresql",
   dbCredentials: {
-    url: process.env.DATABASE_URL || "postgresql://postgres:postgres@localhost:5432/my_database",
+    url: process.env.DATABASE_URL || "postgresql://postgres:postgres@localhost:5432/lostnfound",
   },
 });
