@@ -4,6 +4,9 @@ import { swagger } from "@elysiajs/swagger";
 import { checkDatabaseHealth } from "./db";
 import { securityHeaders } from "./middlewares/security.middleware";
 import { authController } from "./modules/auth/auth.controller";
+import { chatController } from "./modules/chat/chat.controller";
+import { chatWsController } from "./modules/chat/chat.ws";
+import { claimsController } from "./modules/claims/claims.controller";
 import { itemsController } from "./modules/items/items.controller";
 import { securityController } from "./modules/security/security.controller";
 import { uploadsController } from "./modules/uploads/uploads.controller";
@@ -97,12 +100,15 @@ export const app = new Elysia()
       timestamp: new Date().toISOString(),
     });
   })
+  .use(chatWsController)
   .group("/api", (api) =>
     api
       .use(authController)
       .use(uploadsController)
       .use(itemsController)
       .use(securityController)
+      .use(claimsController)
+      .use(chatController)
   );
 
 if (import.meta.main) {
