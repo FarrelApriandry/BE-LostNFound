@@ -51,6 +51,7 @@ function getS3Client(): S3Client {
       secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY!,
     },
     forcePathStyle: true,
+    requestChecksumCalculation: "WHEN_REQUIRED",
   });
 }
 
@@ -97,6 +98,7 @@ export interface PresignedUploadResult {
   method: "PUT";
   uploadUrl: string;
   fileUrl: string;
+  publicUrl: string;
   key: string;
   scope: StorageScope;
   expiresInSeconds: number;
@@ -148,6 +150,7 @@ export async function createPresignedUpload(params: {
       method: "PUT",
       uploadUrl,
       fileUrl,
+      publicUrl: fileUrl,
       key,
       scope,
       expiresInSeconds: PRIVATE_URL_TTL_SECONDS,
@@ -173,6 +176,7 @@ export async function createPresignedUpload(params: {
     method: "PUT",
     uploadUrl,
     fileUrl,
+    publicUrl: fileUrl,
     key,
     scope,
     expiresInSeconds: PRIVATE_URL_TTL_SECONDS,
