@@ -2,8 +2,8 @@
 node_modules/
 
 # Build output
-dist/
-build/
+/dist/
+/build/
 
 # Environment variables
 .env
@@ -11,17 +11,17 @@ build/
 !.env.example
 
 # Database migrations generated locally
-drizzle/
+/drizzle/
 
-# Local uploaded files (dev fallback)
-uploads/
+# Local uploaded files (dev fallback, anchored to root so src/modules/uploads is tracked)
+/uploads/
 
 # Logs & temporary files
 *.log
 npm-debug.log*
 yarn-debug.log*
 temp_*
-coverage/
+/coverage/
 
 # OS & Editor files
 .DS_Store

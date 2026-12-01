@@ -301,6 +301,10 @@ bun run db:studio
 ---
 
 ## 9. Catatan Deployment & Keamanan
+- **Vercel Deployment**:
+  - Repositori dilengkapi [vercel.json](vercel.json) dengan `"bunVersion": "1.x"` agar Vercel menjalankan ElysiaJS menggunakan runtime Bun (wajib untuk `Bun.password`) serta `export default app` di [src/index.ts](src/index.ts).
+  - Masukkan seluruh environment variables (`DATABASE_URL_POOLED`, `DATABASE_URL`, `JWT_SECRET`, `CORS_ORIGIN`, dan kredensial S3) di **Vercel Project Settings → Environment Variables**.
+  - **Penting untuk Storage & WebSocket di Serverless**: Di Vercel filesystem bersifat *ephemeral/read-only* (fallback lokal diarahkan ke `/tmp/uploads` hanya untuk sementara), sehingga untuk produksi wajib mengisi kredensial S3-compatible (`AWS_ENDPOINT_URL_S3`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION`). Selain itu, koneksi *long-lived* WebSocket (`WS /ws/chat`) tidak didukung di Vercel Serverless Functions — gunakan endpoint HTTP chat (`/api/chat/rooms/:id/messages`) atau deploy backend ke container/VM Bun jika membutuhkan WebSocket persisten.
 - Pastikan `JWT_SECRET` diganti dengan string acak minimal 32–64 karakter pada environment produksi.
 - Pastikan `CORS_ORIGIN` dibatasi ke domain resmi aplikasi web admin/kampus di produksi.
 - Untuk produksi dengan penyimpanan awan, isi seluruh variabel `AWS_ENDPOINT_URL_S3`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, dan `AWS_REGION` di `.env` agar unggahan otomatis berpindah dari fallback lokal ke S3-compatible storage.

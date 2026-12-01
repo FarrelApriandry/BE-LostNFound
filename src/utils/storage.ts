@@ -17,7 +17,9 @@ export const ALLOWED_IMAGE_MIME_TYPES = [
 export const MAX_UPLOAD_BYTES = 5 * 1024 * 1024; // 5 MB
 export const PRIVATE_URL_TTL_SECONDS = 15 * 60; // 15 minutes (NFR-SEC-02)
 
-const LOCAL_UPLOAD_DIR = path.resolve(process.cwd(), "uploads");
+const LOCAL_UPLOAD_DIR = process.env.VERCEL
+  ? path.resolve("/tmp", "uploads")
+  : path.resolve(process.cwd(), "uploads");
 const SIGNING_SECRET =
   process.env.JWT_SECRET || "default_super_secret_jwt_key_min_32_characters";
 

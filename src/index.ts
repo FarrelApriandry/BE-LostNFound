@@ -113,7 +113,7 @@ export const app = new Elysia()
       .use(adminController)
   );
 
-if (import.meta.main) {
+if (import.meta.main && !process.env.VERCEL) {
   app.listen(PORT);
   console.log(
     `\n🦊 Lost & Found API siap di: http://${app.server?.hostname}:${app.server?.port}`
@@ -123,4 +123,5 @@ if (import.meta.main) {
   );
 }
 
+export default app;
 export type App = typeof app;
