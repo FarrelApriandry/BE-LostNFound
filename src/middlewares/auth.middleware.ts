@@ -54,32 +54,36 @@ export const authPlugin = new Elysia({ name: "auth-plugin" })
       user: payload,
     };
   })
-  .macro(({ onBeforeHandle }) => ({
+  .macro({
     isAuth(enabled: boolean) {
       if (!enabled) return;
-      onBeforeHandle(({ user, set }: { user?: AuthUser | null; set: any }) => {
-        if (!user) {
-          set.status = 401;
-          return apiError(
-            "Unauthorized: Token otentikasi tidak valid atau telah kedaluwarsa."
-          );
-        }
-      });
+      return {
+        beforeHandle({ user, set }: { user?: AuthUser | null; set: any }) {
+          if (!user) {
+            set.status = 401;
+            return apiError(
+              "Unauthorized: Token otentikasi tidak valid atau telah kedaluwarsa."
+            );
+          }
+        },
+      };
     },
     roles(allowedRoles: UserRole[]) {
-      onBeforeHandle(({ user, set }: { user?: AuthUser | null; set: any }) => {
-        if (!user) {
-          set.status = 401;
-          return apiError(
-            "Unauthorized: Token otentikasi tidak valid atau telah kedaluwarsa."
-          );
-        }
-        if (!allowedRoles.includes(user.role)) {
-          set.status = 403;
-          return apiError(
-            "Forbidden: Anda tidak memiliki hak akses untuk fitur ini."
-          );
-        }
-      });
+      return {
+        beforeHandle({ user, set }: { user?: AuthUser | null; set: any }) {
+          if (!user) {
+            set.status = 401;
+            return apiError(
+              "Unauthorized: Token otentikasi tidak valid atau telah kedaluwarsa."
+            );
+          }
+          if (!allowedRoles.includes(user.role)) {
+            set.status = 403;
+            return apiError(
+              "Forbidden: Anda tidak memiliki hak akses untuk fitur ini."
+            );
+          }
+        },
+      };
     },
-  }));
+  });

@@ -3,6 +3,7 @@ import { cors } from "@elysiajs/cors";
 import { swagger } from "@elysiajs/swagger";
 import { checkDatabaseHealth } from "./db";
 import { securityHeaders } from "./middlewares/security.middleware";
+import { adminController } from "./modules/admin/admin.controller";
 import { authController } from "./modules/auth/auth.controller";
 import { chatController } from "./modules/chat/chat.controller";
 import { chatWsController } from "./modules/chat/chat.ws";
@@ -109,6 +110,7 @@ export const app = new Elysia()
       .use(securityController)
       .use(claimsController)
       .use(chatController)
+      .use(adminController)
   );
 
 if (import.meta.main) {

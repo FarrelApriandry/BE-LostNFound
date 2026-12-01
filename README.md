@@ -1,68 +1,306 @@
-# Template 3: Backend Only (Bun + Elysia + Drizzle + JWT + Zod)
+# BE-LostNFound — Backend Sistem Informasi Terpadu Lost & Found Kampus
 
-Boilerplate backend REST API berkinerja tinggi yang dibangun di atas runtime **Bun**, framework **ElysiaJS**, ORM **Drizzle**, otentikasi aman berbasis **JWT**, validasi skema menggunakan **Zod**, serta dokumentasi interaktif **Swagger/OpenAPI**.
+Dokumentasi terpusat untuk memahami arsitektur, skema basis data, mekanisme keamanan, kontrak REST API, protokol WebSocket, alur bisnis, serta panduan pengembangan dan pengujian backend **Lost & Found (`lostnfound`)**.
 
-## 🛠️ Tech Stack
-- **Runtime**: [Bun](https://bun.sh/)
-- **Framework**: [ElysiaJS](https://elysiajs.com/)
-- **Database ORM**: [Drizzle ORM](https://orm.drizzle.team/) & `drizzle-kit`
-- **Database Driver**: [postgres.js](https://github.com/porsager/postgres)
-- **Validation**: [Zod](https://zod.dev/)
-- **Auth**: `@elysiajs/jwt` + `Bun.password` (Bcrypt)
-- **API Docs**: `@elysiajs/swagger` (OpenAPI)
+Seluruh implementasi mengacu pada cetak biru [docs/SRS.md](docs/SRS.md) dengan validasi skema menggunakan **Zod**.
 
-## 📁 Struktur Direktori
+---
+
+## 1. Ringkasan Sistem & Tech Stack
+
+**BE-LostNFound** melayani dua klien utama secara *decoupled*:
+- **Aplikasi Mobile (Civitas Akademika: Mahasiswa/Tendik/Dosen)** — pelaporan barang hilang/temuan, penelusuran katalog, pengecekan status loker Pos Satpam, dan *real-time chat*.
+- **Dashboard Web Admin (Petugas Satpam & Koordinator Keamanan)** — pencatatan penerimaan fisik (*intake*), pengelolaan loker/pos jaga, uji klaim & penerbitan **Berita Acara Serah Terima (BAST) Digital**, ekspor PDF resmi, serta analitik KPI & *hotspot* kehilangan.
+
+### Tumpukan Teknologi
+| Komponen | Teknologi | Keterangan |
+| :--- | :--- | :--- |
+| **Runtime** | **Bun** (`>= 1.1`, teruji pada `v1.4.2`) | Runtime JS/TS, test runner (`bun test`), password hashing (`Bun.password` Argon2id) |
+| **Web Framework** | **ElysiaJS** (`^1.4`) | REST API & native Pub/Sub WebSocket (`WS /ws/chat`) |
+| **Database & ORM** | **Neon PostgreSQL** + **Drizzle ORM** (`postgres.js`) | Serverless pooling (`DATABASE_URL_POOLED`) & migrasi via `drizzle-kit` |
+| **Validation** | **Zod** (`^3.24`) | Validasi body, query params, dan UUID params secara terpusat |
+| **Auth** | **@elysiajs/jwt** | Stateless Bearer JWT + RBAC guard (`user`, `admin_satpam`, `superadmin`) |
+| **Object Storage** | **@aws-sdk/client-s3** + presigner | S3-compatible presigned URLs (dengan *local signed fallback* saat S3 dev belum dikonfigurasi) |
+| **PDF Generator** | **PDFKit** | Pembuatan dokumen resmi BAST Digital format PDF |
+| **API Docs** | **@elysiajs/swagger** | Dokumentasi interaktif OpenAPI di `/swagger` |
+
+---
+
+## 2. Arsitektur & Struktur Direktori
+
+Backend menggunakan pendekatan **Modular Monolith** dengan pemisahan tanggung jawab (*Controller → Service → Drizzle DB*):
+
 ```text
-src/
-├── db/
-│   ├── index.ts              # Setup client Drizzle & koneksi PostgreSQL
-│   └── schema.ts             # Skema tabel users & tasks
-├── middlewares/
-│   └── auth.middleware.ts    # JWT verification guard & derive user
-├── modules/
-│   ├── auth/
-│   │   ├── auth.schema.ts    # Zod schemas (register, login)
-│   │   └── auth.controller.ts# Endpoints: /api/auth/register, login, me
-│   └── tasks/
-│       ├── tasks.schema.ts   # Zod schemas (create, update)
-│       └── tasks.controller.ts # CRUD /api/tasks (Protected)
-├── utils/
-│   └── response.ts           # Helper response standar (success/error)
-└── index.ts                  # Entrypoint, CORS, Swagger, Error Handler
+BE-LostNFound/
+├── drizzle.config.ts                # Konfigurasi drizzle-kit (memakai DATABASE_URL direct)
+├── package.json                     # Scripts: dev, start, db:push, db:seed, typecheck, test
+├── tsconfig.json                    # Konfigurasi TypeScript strict + @/* path alias
+├── .env.example                     # Template environment variables
+├── docs/
+│   ├── SRS.md                       # Dokumen SRS acuan utama
+│   ├── LaporanAnalisis.md           # Analisis masalah & kebutuhan stakeholder
+│   └── schema_old_lnf_db.sql        # Referensi skema prototipe lama
+├── tests/
+│   └── api.test.ts                  # Unit & integration tests (HTTP + DB + WebSocket + PDF)
+└── src/
+    ├── index.ts                     # Entrypoint Elysia, CORS, Swagger, global error handler, mount routes
+    ├── db/
+    │   ├── index.ts                 # Client postgres.js (pooled), instance Drizzle, & checkDatabaseHealth()
+    │   ├── schema.ts                # Definisi 6 tabel PostgreSQL, CHECK constraints, indeks, & relations
+    │   └── seed.ts                  # Seeder idempoten 4 Pos Satpam kampus (+ opsional akun demo)
+    ├── middlewares/
+    │   ├── security.middleware.ts   # HTTP security headers (nosniff, DENY frame, referrer policy)
+    │   └── auth.middleware.ts       # Plugin JWT derive user & macro isAuth / roles (RBAC guard)
+    ├── utils/
+    │   ├── response.ts              # Helper apiSuccess, apiPaginated, apiError, & class AppError
+    │   ├── validation.ts            # Helper Zod parseOrThrow & parseUuidParam
+    │   └── storage.ts               # Adapter S3 presigned URLs & local signed upload/read fallback
+    └── modules/
+        ├── auth/                    # Registrasi, login, profil (/api/auth/*)
+        ├── uploads/                 # Presigned URL umum & local fallback endpoints (/api/uploads/*)
+        ├── items/                   # Katalog, pelaporan, edit/batal barang (/api/items/*)
+        ├── security/                # Pos Satpam, intake fisik, relokasi loker (/api/security/*)
+        ├── claims/                  # Validasi BAST, auto-resolve, & generator PDF (/api/claims/*)
+        ├── chat/                    # Ruang obrolan REST (/api/chat/*) & WebSocket (/ws/chat)
+        └── admin/                   # Dashboard KPI metrics & hotspot lokasi (/api/admin/*)
 ```
 
-## 🚀 Memulai (Quickstart)
+---
 
-1. **Install dependencies:**
-   ```bash
-   bun install
-   ```
+## 3. Setup Awal & Konfigurasi Environment
 
-2. **Konfigurasi Environment:**
-   Salin `.env.example` ke `.env`:
-   ```bash
-   cp .env.example .env
-   ```
-   Pastikan PostgreSQL Anda berjalan (lokal, Neon, atau Docker container) dan sesuaikan `DATABASE_URL` serta `JWT_SECRET`.
+### 3.1 Instalasi & Database
+```bash
+# 1. Install dependencies
+bun install
 
-3. **Sinkronisasi Skema Database:**
-   ```bash
-   bun run db:push
-   ```
-   *(Opsional) Drizzle Studio GUI:*
-   ```bash
-   bun run db:studio
-   ```
+# 2. Salin konfigurasi environment (jika belum ada)
+cp .env.example .env
 
-4. **Jalankan Server Development:**
-   ```bash
-   bun run dev
-   ```
-   - Server API: [http://localhost:3000](http://localhost:3000)
-   - Swagger OpenAPI Docs: [http://localhost:3000/swagger](http://localhost:3000/swagger)
+# 3. Sinkronkan skema tabel ke Neon PostgreSQL
+bun run db:push
 
-5. **Typecheck & Production:**
-   ```bash
-   bun run typecheck
-   bun run start
-   ```
+# 4. Seed 4 data master Pos Satpam resmi kampus
+bun run db:seed
+
+# (Opsional) Seed beserta akun demo development (password: password123)
+SEED_DEMO_USERS=true bun run db:seed
+```
+
+### 3.2 Variabel Environment (`.env`)
+| Variabel | Wajib | Keterangan |
+| :--- | :---: | :--- |
+| `PORT` | Ya | Port HTTP/WS server (default `5000` sesuai SRS & `.env`) |
+| `NODE_ENV` | Ya | `development` atau `production` (di `production`, detail error internal tidak dikirim ke client) |
+| `JWT_SECRET` | Ya | Secret penandatangan JWT & local signed URLs (minimal 32 karakter) |
+| `JWT_EXPIRATION` | Tidak | Masa berlaku token JWT (default `7d`) |
+| `CORS_ORIGIN` | Tidak | Origin CORS yang diizinkan (default `*`) |
+| `DATABASE_URL` | Ya | Direct PostgreSQL URL (dipakai `drizzle-kit push/generate`) |
+| `DATABASE_URL_POOLED` | Disarankan | Neon PgBouncer pooled URL (dipakai aplikasi runtime di `src/db/index.ts`, `prepare: false`) |
+| `AWS_ENDPOINT_URL_S3` | Opsional | Endpoint S3-compatible (misal Neon Storage / R2 / AWS S3) |
+| `AWS_ACCESS_KEY_ID` | Opsional | Access Key ID S3 |
+| `AWS_SECRET_ACCESS_KEY` | Opsional | Secret Access Key S3 (jika kosong atau masih placeholder, otomatis memakai fallback lokal) |
+| `AWS_REGION` | Opsional | Region S3 (default `ap-southeast-1`) |
+| `S3_PUBLIC_BUCKET` | Opsional | Nama bucket publik foto barang (default `item-images`) |
+| `S3_PRIVATE_BUCKET` | Opsional | Nama bucket privat dokumen KTM/BAST (default `security-claims`) |
+
+### 3.3 Mode Storage (S3 vs Local Fallback)
+Modul `src/utils/storage.ts` mengecek `isS3Configured()`:
+- **Mode S3**: Jika kredensial S3 valid, `presigned-upload` menghasilkan *presigned `PUT` URL* ke S3, dan `GET /api/claims/:id` menghasilkan *presigned `GET` URL* berumur **maksimal 15 menit (900 detik)** untuk dokumen privat (`claimant_id_photo_url` dan `handover_photo_url`).
+- **Mode Local Fallback**: Jika kredensial S3 belum terisi (atau masih placeholder), sistem otomatis mengeluarkan URL ter-tanda tangan HMAC (`PUT /api/uploads/local?...`) yang menyimpan file di folder `./uploads/{public|private}/` dengan validasi ukuran maksimal **5 MB** dan MIME gambar (`image/jpeg`, `image/png`, `image/webp`). File privat hanya dapat dibaca melalui tautan bertanda tangan `GET /api/uploads/private/:key` yang kedaluwarsa dalam 15 menit.
+
+---
+
+## 4. Desain Basis Data & Siklus Hidup Barang
+
+Skema didefinisikan di [src/db/schema.ts](src/db/schema.ts) dengan 6 tabel utama pada PostgreSQL:
+
+```text
+profiles ──(1:N)──▶ items ──(N:1)──▶ security_posts
+   │                  │                     ▲
+   │                  ├──(1:1)──▶ claim_validations ──(N:1)──┘
+   │                  │
+   └──(1:N)──▶ chat_rooms ◀──(1:N)── items
+                   │
+                (1:N)
+                   ▼
+             chat_messages
+```
+
+### Ringkasan 6 Tabel
+1. **`profiles`**: Menyimpan akun civitas & petugas satpam.
+   - `role`: `'user' | 'admin_satpam' | 'superadmin'` (registrasi publik selalu memaksa `'user'`).
+   - `user_type`: `'mahasiswa' | 'tendik' | 'satpam' | 'dosen' | 'umum'`.
+   - Kata sandi di-hash menggunakan `Bun.password.hash(..., { algorithm: "argon2id" })`.
+2. **`security_posts`**: Master pos satpam kampus (`post_name` unique, `location_description`, `phone_extension`, `is_active`).
+3. **`items`**: Laporan barang hilang (`type: 'lost'`) & temuan (`type: 'found'`).
+   - Menyimpan referensi pos satpam (`security_post_id`), `storage_locker_number`, `security_received_at`, `security_received_by`.
+   - Indeks: `(status, type)`, `(security_post_id)`, `(created_at DESC)`.
+4. **`claim_validations`**: Rekam **Berita Acara Serah Terima (BAST) Digital** bersifat *append-only* dengan relasi **1-to-1** (`item_id` unique) dan mengikat petugas validator (`security_officer_id`) serta pos penyerahan (`security_post_id`).
+5. **`chat_rooms`**: Ruang obrolan unik per kombinasi `(item_id, inquirer_id, owner_id)`.
+6. **`chat_messages`**: Histori pesan per room dengan flag `is_system_message` (pesan sistem saat BAST terbit) dan `is_read`.
+
+### Siklus Hidup Status Barang (`items.status`)
+```text
+  [POST /api/items]
+          │
+          ▼
+       active ────(DELETE /api/items/:id oleh pemilik)────▶ cancelled
+          │
+          │ (PATCH /api/security/intake/:id oleh Satpam)
+          ▼
+  stored_at_security ◀──(PATCH /api/security/claim-status/:id)──▶ in_claim_process
+          │                                                              │
+          └──────────────(POST /api/claims/validate oleh Satpam)─────────┘
+                                         │
+                                         ▼
+                                     resolved
+                         (BAST tersimpan + Chat room dikunci)
+```
+*(Status `archived_unclaimed` juga didukung pada constraint skema untuk arsip retensi > 6 bulan).*
+
+---
+
+## 5. Autentikasi, RBAC, & Format Response Standar
+
+### 5.1 Mekanisme Auth & RBAC (`src/middlewares/auth.middleware.ts`)
+- Setiap endpoint terproteksi membaca header `Authorization: Bearer <JWT>`.
+- Token diverifikasi melalui `@elysiajs/jwt` dan di-derive ke `user` (`id`, `email`, `role`, `userType`, `fullName`, `identityNumber`).
+- Macro Elysia 1.4:
+  - `isAuth: true` → menolak request tanpa token valid dengan HTTP **401**.
+  - `roles: ["admin_satpam", "superadmin"]` → menolak user tanpa token dengan **401**, dan menolak role non-admin (mis. `'user'`) dengan **403 Forbidden**.
+
+### 5.2 Format Response Konsisten (`src/utils/response.ts`)
+- **Sukses**:
+  ```json
+  {
+    "success": true,
+    "message": "Pesan opsional",
+    "data": {}
+  }
+  ```
+- **Sukses dengan Paginasi**:
+  ```json
+  {
+    "success": true,
+    "data": [],
+    "meta": { "page": 1, "limit": 20, "total": 45, "totalPages": 3 }
+  }
+  ```
+- **Error**:
+  ```json
+  {
+    "success": false,
+    "error": "Deskripsi error yang ramah pengguna",
+    "details": {}
+  }
+  ```
+
+---
+
+## 6. Referensi Lengkap Endpoint REST API & WebSocket
+
+Base URL lokal: `http://localhost:5000` | Swagger UI: `http://localhost:5000/swagger`
+
+### 6.1 Healthcheck
+| Method | Endpoint | Akses | Deskripsi |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/` | Publik | Info service & link `/swagger` |
+| `GET` | `/health` | Publik | Cek status server & koneksi database (`SELECT 1`) |
+
+### 6.2 Modul Auth (`/api/auth`)
+| Method | Endpoint | Akses | Body / Query | Deskripsi |
+| :--- | :--- | :--- | :--- | :--- |
+| `POST` | `/api/auth/register` | Publik | `{ email, password (>=6), fullName, userType, identityNumber, facultyOrUnit?, phoneNumber? }` | Daftar akun civitas (`role` dipaksa `'user'`), mengembalikan `{ token, user }` |
+| `POST` | `/api/auth/login` | Publik | `{ email, password }` | Autentikasi civitas/satpam, mengembalikan `{ token, user }` |
+| `GET` | `/api/auth/me` | Bearer JWT | — | Mengambil profil pengguna aktif |
+| `PATCH` | `/api/auth/me` | Bearer JWT | `{ fullName?, facultyOrUnit?, phoneNumber?, avatarUrl? }` | Memperbarui profil pengguna aktif |
+
+### 6.3 Modul Items (`/api/items`) & Uploads (`/api/uploads`)
+| Method | Endpoint | Akses | Parameter / Body | Deskripsi |
+| :--- | :--- | :--- | :--- | :--- |
+| `GET` | `/api/items` | Publik | Query: `type`, `status`, `category`, `location`, `securityPostId`, `search`, `dateFrom`, `dateTo`, `page` (1), `limit` (max 50) | Katalog barang + info pelapor & Pos Satpam |
+| `GET` | `/api/items/:id` | Publik | Param `:id` (UUID) | Detail lengkap barang & info pos penjaga/loker |
+| `POST` | `/api/items` | Bearer JWT | `{ title, description?, category?, type ('lost'\|'found'), location, imageUrl?, contactInfo? }` | Publikasi laporan baru (`status: 'active'`) |
+| `POST` | `/api/items/presigned-upload` | Bearer JWT | `{ fileName, contentType ('image/jpeg'\|'image/png'\|'image/webp'), fileSize? }` | Meminta URL upload foto barang (S3 / local signed) |
+| `PATCH` | `/api/items/:id` | Pemilik / Satpam | `{ title?, description?, category?, location?, imageUrl?, contactInfo? }` | Edit laporan (pemilik hanya bisa edit saat status `'active'`) |
+| `DELETE` | `/api/items/:id` | Pemilik / Satpam | Param `:id` (UUID) | Membatalkan laporan `'active'` menjadi `'cancelled'` |
+| `POST` | `/api/uploads/presigned` | Bearer JWT | `{ fileName, contentType, fileSize?, purpose ('item_image'\|'claimant_id'\|'handover_photo') }` | Presigned URL; `claimant_id` & `handover_photo` khusus `admin_satpam`/`superadmin` (bucket privat) |
+| `PUT` | `/api/uploads/local` | Signed URL | Query `scope`, `key`, `expires`, `sig` + binary body | Endpoint upload lokal (mode fallback dev) |
+| `GET` | `/api/uploads/public/:key` | Publik | Param `:key` | Mengakses foto barang publik (mode fallback dev) |
+| `GET` | `/api/uploads/private/:key` | Signed URL | Query `expires`, `sig` | Mengakses foto KTM/handover privat berbatas waktu ≤ 15 menit |
+
+### 6.4 Modul Security Posts & Inventaris Pos (`/api/security`)
+| Method | Endpoint | Akses | Parameter / Body | Deskripsi |
+| :--- | :--- | :--- | :--- | :--- |
+| `GET` | `/api/security/posts` | Publik | Query `includeInactive=true` (khusus admin) | Daftar Pos Satpam resmi kampus |
+| `PATCH` | `/api/security/intake/:id` | `admin_satpam` / `superadmin` | `{ securityPostId, storageLockerNumber }` | Konfirmasi penerimaan fisik barang di pos, ubah status menjadi `'stored_at_security'` |
+| `PATCH` | `/api/security/relocate/:id` | `admin_satpam` / `superadmin` | `{ securityPostId?, storageLockerNumber }` | Memindahkan loker/pos penyimpanan barang |
+| `PATCH` | `/api/security/claim-status/:id` | `admin_satpam` / `superadmin` | `{ status ('in_claim_process'\|'stored_at_security') }` | Memulai sesi uji klaim atau mengembalikan status jika uji bukti gagal |
+
+### 6.5 Modul Claims & BAST Digital (`/api/claims`)
+| Method | Endpoint | Akses | Parameter / Body | Deskripsi |
+| :--- | :--- | :--- | :--- | :--- |
+| `GET` | `/api/claims` | `admin_satpam` / `superadmin` | Query: `securityPostId`, `search`, `page`, `limit` | Arsip daftar BAST Digital |
+| `POST` | `/api/claims/validate` | `admin_satpam` / `superadmin` | `{ itemId, securityPostId?, claimantName, claimantIdentityNumber, claimantUserType, claimantPhone, proofDescription, claimantIdPhotoUrl?, handoverPhotoUrl, officerNotes? }` | Transaksi ACID: simpan `claim_validations`, ubah status item → `'resolved'`, kirim pesan sistem & kunci seluruh chat room terkait |
+| `GET` | `/api/claims/:id` | Satpam / Pemilik item | Param `:id` (Claim UUID) | Detail BAST + tautan foto privat ber-expiry 15 menit |
+| `GET` | `/api/claims/:id/export-pdf` | `admin_satpam` / `superadmin` | Param `:id` (Claim UUID) | Unduh PDF resmi Berita Acara Serah Terima (`BAST/LNF/{TAHUN}/{BULAN}/{KODE}`) |
+
+### 6.6 Modul Admin Analytics (`/api/admin`)
+| Method | Endpoint | Akses | Parameter | Deskripsi |
+| :--- | :--- | :--- | :--- | :--- |
+| `GET` | `/api/admin/metrics` | `admin_satpam` / `superadmin` | — | KPI dashboard: `totalItems`, `lostCount`, `foundCount`, `intakeToday`, `resolvedToday`, `totalClaimsValidated`, `recoveryRatePercent`, `byStatus`, & `storedPerPost` |
+| `GET` | `/api/admin/hotspots` | `admin_satpam` / `superadmin` | Query: `type? ('lost'\|'found')`, `limit? (1-50)` | Lokasi/gedung dengan frekuensi insiden tertinggi |
+
+### 6.7 Modul Chat REST (`/api/chat`) & WebSocket (`/ws/chat`)
+| Method | Endpoint | Akses | Parameter / Body | Deskripsi |
+| :--- | :--- | :--- | :--- | :--- |
+| `POST` | `/api/chat/rooms` | Bearer JWT | `{ itemId }` | Membuka/mengambil room unik `(itemId, inquirerId, ownerId)` (menolak chat ke diri sendiri) |
+| `GET` | `/api/chat/rooms` | Bearer JWT | — | Daftar room pengguna beserta info barang, lawan bicara, & pesan terakhir |
+| `GET` | `/api/chat/rooms/:id/messages` | Partisipan / Satpam | Param `:id` (Room UUID) | Mengambil histori pesan kronologis & menandai pesan masuk sebagai terbaca (`isRead: true`) |
+| `POST` | `/api/chat/rooms/:id/messages` | Partisipan / Satpam | `{ message }` | HTTP fallback untuk mengirim pesan (ditolak `409` jika item sudah `resolved`/`cancelled`) |
+| `WS` | `/ws/chat` | Token Handshake | Query `?token=<JWT>` atau header `Authorization: Bearer <JWT>` | Saluran WebSocket real-time |
+
+#### Protokol Pesan WebSocket `/ws/chat`
+1. **Koneksi**: Hubungkan ke `ws://localhost:5000/ws/chat?token=<JWT>`. Server membalas `{"type":"connected","userId":"..."}` (atau menutup koneksi `4001` jika token tidak valid).
+2. **Join Room**: Kirim `{"type":"join","roomId":"<UUID>"}`. Server memverifikasi keanggotaan room dan membalas `{"type":"joined","roomId":"<UUID>"}`.
+3. **Kirim Pesan**: Kirim `{"type":"message","roomId":"<UUID>","message":"Halo!"}`. Server menyimpan ke `chat_messages` dan melakukan broadcast ke seluruh anggota room berupa `{"type":"new_message","data":{...}}`.
+4. **Heartbeat**: Kirim `{"type":"ping"}` → server membalas `{"type":"pong"}`.
+
+---
+
+## 7. Alur Bisnis End-to-End (Untuk Developer Baru)
+
+1. **Pelaporan Barang**: Civitas login via `POST /api/auth/login` → unggah foto via `POST /api/items/presigned-upload` + `PUT` ke `uploadUrl` → kirim laporan ke `POST /api/items` (status awal `'active'`).
+2. **Penitipan ke Pos Satpam (Intake)**: Saat penemu menyerahkan fisik barang ke Pos Satpam, petugas login sebagai `admin_satpam`, memilih Pos Satpam dari `GET /api/security/posts`, lalu memanggil `PATCH /api/security/intake/:id` dengan `storageLockerNumber` (status menjadi `'stored_at_security'`).
+3. **Koordinasi Chat**: Pemilik barang membuka chat lewat `POST /api/chat/rooms`, lalu berkomunikasi real-time lewat `WS /ws/chat`.
+4. **Uji Klaim & Penerbitan BAST**: Saat pemilik datang ke pos jaga, petugas dapat menandai `'in_claim_process'` via `PATCH /api/security/claim-status/:id`. Jika bukti sah, petugas mengunggah foto KTM & foto serah terima via `POST /api/uploads/presigned` (`purpose: "claimant_id"` / `"handover_photo"`), lalu memanggil `POST /api/claims/validate`.
+5. **Auto-Resolve & PDF**: Transaksi pada `POST /api/claims/validate` otomatis mengubah item menjadi `'resolved'`, mengirim pesan sistem ke seluruh chat room barang tersebut, mengunci percakapan baru, dan petugas bisa mengunduh lembar BAST resmi lewat `GET /api/claims/:id/export-pdf`.
+
+---
+
+## 8. Menjalankan Server, Typecheck, & Pengujian
+
+```bash
+# Development server (hot watch)
+bun run dev
+
+# Production start
+bun run start
+
+# Static TypeScript typecheck
+bun run typecheck
+
+# Jalankan seluruh automated unit & integration tests
+bun test
+
+# Buka Drizzle Studio GUI untuk inspeksi database
+bun run db:studio
+```
+
+---
+
+## 9. Catatan Deployment & Keamanan
+- Pastikan `JWT_SECRET` diganti dengan string acak minimal 32–64 karakter pada environment produksi.
+- Pastikan `CORS_ORIGIN` dibatasi ke domain resmi aplikasi web admin/kampus di produksi.
+- Untuk produksi dengan penyimpanan awan, isi seluruh variabel `AWS_ENDPOINT_URL_S3`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, dan `AWS_REGION` di `.env` agar unggahan otomatis berpindah dari fallback lokal ke S3-compatible storage.
