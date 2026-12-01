@@ -21,7 +21,7 @@ Seluruh implementasi mengacu pada cetak biru [docs/SRS.md](docs/SRS.md) dengan v
 | **Validation** | **Zod** (`^3.24`) | Validasi body, query params, dan UUID params secara terpusat |
 | **Auth** | **@elysiajs/jwt** | Stateless Bearer JWT + RBAC guard (`user`, `admin_satpam`, `superadmin`) |
 | **Object Storage** | **@aws-sdk/client-s3** + presigner | S3-compatible presigned URLs (dengan *local signed fallback* saat S3 dev belum dikonfigurasi) |
-| **PDF Generator** | **PDFKit** | Pembuatan dokumen resmi BAST Digital format PDF |
+| **PDF Generator** | **pdf-lib** | Pembuatan dokumen resmi BAST Digital format PDF (pure-JS, kompatibel dengan bundle serverless Vercel) |
 | **API Docs** | **@elysiajs/swagger** | Dokumentasi interaktif OpenAPI di `/swagger` |
 
 ---
