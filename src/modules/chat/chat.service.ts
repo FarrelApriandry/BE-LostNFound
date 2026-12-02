@@ -1,7 +1,7 @@
 import { and, asc, desc, eq, ne, or } from "drizzle-orm";
 import { db } from "../../db";
 import { chatMessages, chatRooms, items, profiles } from "../../db/schema";
-import { isSecurityAdmin } from "../../middlewares/auth.middleware";
+import { chatPolicy } from "../../policies/chat.policy";
 import { AppError } from "../../utils/response";
 
 export const chatService = {
@@ -150,15 +150,7 @@ export const chatService = {
       throw new AppError(404, "Ruang obrolan tidak ditemukan.");
     }
 
-    const isParticipant =
-      row.room.inquirerId === actorId || row.room.ownerId === actorId;
-
-    if (!isParticipant && !isSecurityAdmin(actorRole)) {
-      throw new AppError(
-        403,
-        "Forbidden: Anda bukan partisipan dari ruang obrolan ini."
-      );
-    }
+    chatPolicy.assertCanAccessRoom(row.room, actorId, actorRole);
 
     return row;
   },
