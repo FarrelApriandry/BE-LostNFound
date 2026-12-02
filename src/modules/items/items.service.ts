@@ -1,7 +1,7 @@
 import { and, desc, eq, gte, ilike, lte, or, sql } from "drizzle-orm";
 import { db } from "../../db";
 import { items, profiles, securityPosts } from "../../db/schema";
-import { isSecurityAdmin } from "../../middlewares/auth.middleware";
+import { itemPolicy } from "../../policies/item.policy";
 import { AppError } from "../../utils/response";
 import type { CreateItemInput, ListItemsQuery, UpdateItemInput } from "./items.schema";
 
@@ -189,19 +189,7 @@ export const itemsService = {
       throw new AppError(404, "Laporan barang tidak ditemukan.");
     }
 
-    if (existing.userId !== actorId && !isSecurityAdmin(actorRole)) {
-      throw new AppError(
-        403,
-        "Forbidden: Anda hanya dapat mengubah laporan milik Anda sendiri."
-      );
-    }
-
-    if (existing.status !== "active" && !isSecurityAdmin(actorRole)) {
-      throw new AppError(
-        409,
-        "Laporan yang sudah diterima Pos Satpam atau selesai tidak dapat diubah."
-      );
-    }
+    itemPolicy.assertCanUpdate(existing, actorId, actorRole);
 
     const updateData: Partial<typeof items.$inferInsert> = {
       updatedAt: new Date(),
@@ -236,19 +224,7 @@ export const itemsService = {
       throw new AppError(404, "Laporan barang tidak ditemukan.");
     }
 
-    if (existing.userId !== actorId && !isSecurityAdmin(actorRole)) {
-      throw new AppError(
-        403,
-        "Forbidden: Anda hanya dapat membatalkan laporan milik Anda sendiri."
-      );
-    }
-
-    if (existing.status !== "active") {
-      throw new AppError(
-        409,
-        `Laporan dengan status '${existing.status}' tidak dapat dibatalkan.`
-      );
-    }
+    itemPolicy.assertCanCancel(existing, actorId, actorRole);
 
     const [cancelled] = await db
       .update(items)

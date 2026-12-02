@@ -53,7 +53,8 @@ export const claimsController = new Elysia({ prefix: "/claims" })
         id,
         user!.id,
         user!.role,
-        baseUrl
+        baseUrl,
+        user!.identityNumber
       );
       return apiSuccess(result);
     },
