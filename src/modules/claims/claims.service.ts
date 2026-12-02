@@ -8,7 +8,7 @@ import {
   profiles,
   securityPosts,
 } from "../../db/schema";
-import { isSecurityAdmin } from "../../middlewares/auth.middleware";
+import { claimPolicy } from "../../policies/claim.policy";
 import { AppError } from "../../utils/response";
 import { createPrivateReadUrl } from "../../utils/storage";
 import { formatBastNumber, generateBastPdfBuffer } from "./bast-pdf";
@@ -210,7 +210,8 @@ export const claimsService = {
     claimId: string,
     actorId: string,
     actorRole: string,
-    baseUrl: string
+    baseUrl: string,
+    actorIdentityNumber?: string
   ) {
     const [row] = await db
       .select({
@@ -251,13 +252,13 @@ export const claimsService = {
       throw new AppError(404, "Data BAST / klaim tidak ditemukan.");
     }
 
-    const isItemOwner = row.item.userId === actorId;
-    if (!isSecurityAdmin(actorRole) && !isItemOwner) {
-      throw new AppError(
-        403,
-        "Forbidden: Anda tidak memiliki akses ke dokumen BAST ini."
-      );
-    }
+    claimPolicy.assertCanView({
+      itemOwnerId: row.item.userId,
+      claimantIdentityNumber: row.claim.claimantIdentityNumber,
+      actorId,
+      actorRole,
+      actorIdentityNumber,
+    });
 
     const [signedIdPhotoUrl, signedHandoverPhotoUrl] = await Promise.all([
       createPrivateReadUrl(row.claim.claimantIdPhotoUrl, baseUrl),

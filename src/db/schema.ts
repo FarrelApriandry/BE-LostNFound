@@ -221,6 +221,23 @@ export const chatMessages = pgTable(
 );
 
 /**
+ * 7. Revoked Tokens Table (JWT Logout Blacklist)
+ */
+export const revokedTokens = pgTable(
+  "revoked_tokens",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    jti: varchar("jti", { length: 128 }).notNull().unique(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => profiles.id, { onDelete: "cascade" }),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [index("idx_revoked_tokens_expires_at").on(table.expiresAt)]
+);
+
+/**
  * Drizzle Relations
  */
 export const profilesRelations = relations(profiles, ({ many }) => ({

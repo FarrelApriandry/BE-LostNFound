@@ -1,7 +1,9 @@
 import { Elysia } from "elysia";
 import { jwt } from "@elysiajs/jwt";
+import { eq } from "drizzle-orm";
+import { db } from "../db";
+import { revokedTokens, type UserRole, type UserType } from "../db/schema";
 import { apiError } from "../utils/response";
-import type { UserRole, UserType } from "../db/schema";
 
 export interface AuthUser {
   id: string;
@@ -10,6 +12,8 @@ export interface AuthUser {
   userType: UserType;
   fullName: string;
   identityNumber: string;
+  jti?: string;
+  exp?: number;
 }
 
 const JWT_SECRET =
@@ -21,6 +25,19 @@ const JWT_EXPIRATION = process.env.JWT_EXPIRATION || "7d";
  */
 export function isSecurityAdmin(role?: string | null): boolean {
   return role === "admin_satpam" || role === "superadmin";
+}
+
+/**
+ * Checks whether a JWT ID (jti) has been explicitly revoked via logout.
+ */
+export async function isTokenRevoked(jti?: string): Promise<boolean> {
+  if (!jti) return false;
+  const [found] = await db
+    .select({ id: revokedTokens.id })
+    .from(revokedTokens)
+    .where(eq(revokedTokens.jti, jti))
+    .limit(1);
+  return Boolean(found);
 }
 
 /**
@@ -47,6 +64,10 @@ export const authPlugin = new Elysia({ name: "auth-plugin" })
 
     const payload = (await jwt.verify(token)) as AuthUser | false;
     if (!payload || !payload.id) {
+      return { user: null as AuthUser | null };
+    }
+
+    if (await isTokenRevoked(payload.jti)) {
       return { user: null as AuthUser | null };
     }
 
