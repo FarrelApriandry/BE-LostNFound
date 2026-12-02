@@ -1,0 +1,74 @@
+import { Elysia } from "elysia";
+import { apiError } from "../utils/response";
+
+interface RateLimitEntry {
+  count: number;
+  resetAt: number;
+}
+
+export interface RateLimitOptions {
+  windowMs: number;
+  max: number;
+  keyPrefix: string;
+  message?: string;
+}
+
+const buckets = new Map<string, RateLimitEntry>();
+
+function getClientIdentifier(headers: Record<string, string | undefined>): string {
+  const forwarded = headers["x-forwarded-for"];
+  if (forwarded) {
+    return forwarded.split(",")[0].trim();
+  }
+  return headers["x-real-ip"]?.trim() || "local";
+}
+
+/**
+ * Clears rate-limit buckets (useful in automated tests).
+ */
+export function resetRateLimitBuckets() {
+  buckets.clear();
+}
+
+/**
+ * Creates a fixed-window IP rate-limiting Elysia plugin returning HTTP 429 on excess requests.
+ */
+export function createRateLimiter(options: RateLimitOptions) {
+  const {
+    windowMs,
+    max,
+    keyPrefix,
+    message = "Terlalu banyak permintaan. Silakan coba lagi beberapa saat lagi.",
+  } = options;
+
+  return new Elysia({ name: `rate-limit-${keyPrefix}` }).onBeforeHandle(
+    ({ headers, set }) => {
+      const now = Date.now();
+      const clientIp = getClientIdentifier(headers);
+      const bucketKey = `${keyPrefix}:${clientIp}`;
+
+      const existing = buckets.get(bucketKey);
+      if (!existing || existing.resetAt <= now) {
+        buckets.set(bucketKey, { count: 1, resetAt: now + windowMs });
+        set.headers["x-ratelimit-limit"] = String(max);
+        set.headers["x-ratelimit-remaining"] = String(Math.max(0, max - 1));
+        return;
+      }
+
+      existing.count += 1;
+      const remaining = Math.max(0, max - existing.count);
+      set.headers["x-ratelimit-limit"] = String(max);
+      set.headers["x-ratelimit-remaining"] = String(remaining);
+
+      if (existing.count > max) {
+        const retryAfterSeconds = Math.max(
+          1,
+          Math.ceil((existing.resetAt - now) / 1000)
+        );
+        set.status = 429;
+        set.headers["retry-after"] = String(retryAfterSeconds);
+        return apiError(message, { retryAfterSeconds });
+      }
+    }
+  );
+}

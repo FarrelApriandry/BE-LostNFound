@@ -10,9 +10,6 @@ node_modules/
 .env.*
 !.env.example
 
-# Database migrations generated locally
-/drizzle/
-
 # Local uploaded files (dev fallback, anchored to root so src/modules/uploads is tracked)
 /uploads/
 

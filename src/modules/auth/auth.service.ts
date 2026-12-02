@@ -1,6 +1,12 @@
-import { eq } from "drizzle-orm";
+import { eq, lt } from "drizzle-orm";
 import { db } from "../../db";
-import { profiles, type Profile, type UserRole, type UserType } from "../../db/schema";
+import {
+  profiles,
+  revokedTokens,
+  type Profile,
+  type UserRole,
+  type UserType,
+} from "../../db/schema";
 import { AppError } from "../../utils/response";
 import type { RegisterInput, LoginInput, UpdateProfileInput } from "./auth.schema";
 
@@ -137,5 +143,30 @@ export const authService = {
     }
 
     return toPublicProfile(updated);
+  },
+
+  /**
+   * Revokes a JWT token ID (jti) on logout so it can no longer be used.
+   */
+  async revokeToken(userId: string, jti?: string, expSeconds?: number): Promise<void> {
+    if (!jti) return;
+
+    const expiresAt = expSeconds
+      ? new Date(expSeconds * 1000)
+      : new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+
+    await db
+      .insert(revokedTokens)
+      .values({
+        jti,
+        userId,
+        expiresAt,
+      })
+      .onConflictDoNothing({ target: revokedTokens.jti });
+
+    // Prune already-expired revocation rows opportunistically
+    await db
+      .delete(revokedTokens)
+      .where(lt(revokedTokens.expiresAt, new Date()));
   },
 };

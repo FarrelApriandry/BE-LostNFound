@@ -1,5 +1,9 @@
 import { Elysia } from "elysia";
-import { authPlugin, type AuthUser } from "../../middlewares/auth.middleware";
+import {
+  authPlugin,
+  isTokenRevoked,
+  type AuthUser,
+} from "../../middlewares/auth.middleware";
 import { AppError } from "../../utils/response";
 import { wsIncomingEventSchema } from "./chat.schema";
 import { chatService } from "./chat.service";
@@ -34,7 +38,7 @@ export const chatWsController = new Elysia()
       }
 
       const payload = (await ws.data.jwt.verify(token)) as AuthUser | false;
-      if (!payload || !payload.id) {
+      if (!payload || !payload.id || (await isTokenRevoked(payload.jti))) {
         ws.send(
           JSON.stringify({
             type: "error",

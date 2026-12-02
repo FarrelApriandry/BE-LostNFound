@@ -2,6 +2,7 @@ import { Elysia } from "elysia";
 import { cors } from "@elysiajs/cors";
 import { swagger } from "@elysiajs/swagger";
 import { checkDatabaseHealth } from "./db";
+import { createRateLimiter } from "./middlewares/rate-limit.middleware";
 import { securityHeaders } from "./middlewares/security.middleware";
 import { adminController } from "./modules/admin/admin.controller";
 import { authController } from "./modules/auth/auth.controller";
@@ -14,6 +15,11 @@ import { uploadsController } from "./modules/uploads/uploads.controller";
 import { AppError, apiSuccess, apiError } from "./utils/response";
 
 const PORT = Number(process.env.PORT) || 5000;
+const apiRateLimiter = createRateLimiter({
+  windowMs: 60_000,
+  max: 60,
+  keyPrefix: "api-global",
+});
 
 export const app = new Elysia()
   .use(securityHeaders)
@@ -104,6 +110,7 @@ export const app = new Elysia()
   .use(chatWsController)
   .group("/api", (api) =>
     api
+      .use(apiRateLimiter)
       .use(authController)
       .use(uploadsController)
       .use(itemsController)
