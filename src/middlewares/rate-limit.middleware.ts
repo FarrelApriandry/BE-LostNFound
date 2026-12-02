@@ -42,6 +42,7 @@ export function createRateLimiter(options: RateLimitOptions) {
   } = options;
 
   return new Elysia({ name: `rate-limit-${keyPrefix}` }).onBeforeHandle(
+    { as: "scoped" },
     ({ headers, set }) => {
       const now = Date.now();
       const clientIp = getClientIdentifier(headers);
