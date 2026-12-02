@@ -7,11 +7,13 @@ import { client, db } from "../src/db";
 import { claimValidations, items, profiles } from "../src/db/schema";
 import { seedDatabase } from "../src/db/seed";
 import { isSecurityAdmin } from "../src/middlewares/auth.middleware";
+import { resetRateLimitBuckets } from "../src/middlewares/rate-limit.middleware";
 import { formatBastNumber, generateBastPdfBuffer } from "../src/modules/claims/bast-pdf";
 
 const TEST_RUN_ID = Date.now().toString(36);
 const REPORTER_EMAIL = `reporter.${TEST_RUN_ID}@kampus.ac.id`;
 const INQUIRER_EMAIL = `inquirer.${TEST_RUN_ID}@kampus.ac.id`;
+const OUTSIDER_EMAIL = `outsider.${TEST_RUN_ID}@kampus.ac.id`;
 const SATPAM_EMAIL = `satpam.${TEST_RUN_ID}@kampus.ac.id`;
 
 let baseUrl = "http://localhost:5000";
@@ -21,6 +23,8 @@ let reporterToken = "";
 let reporterId = "";
 let inquirerToken = "";
 let inquirerId = "";
+let outsiderToken = "";
+let outsiderId = "";
 let satpamToken = "";
 let satpamId = "";
 
@@ -38,9 +42,10 @@ async function requestJson(
     method?: string;
     token?: string;
     body?: unknown;
+    headers?: Record<string, string>;
   } = {}
 ) {
-  const headers: Record<string, string> = {};
+  const headers: Record<string, string> = { ...(options.headers || {}) };
   if (options.token) {
     headers["authorization"] = `Bearer ${options.token}`;
   }
@@ -61,6 +66,7 @@ async function requestJson(
 }
 
 beforeAll(async () => {
+  resetRateLimitBuckets();
   await seedDatabase({ closeConnection: false });
 
   // Start ephemeral HTTP + WS server for real WebSocket & signed upload tests
@@ -90,7 +96,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   try {
-    const testUserIds = [reporterId, inquirerId, satpamId].filter(Boolean);
+    const testUserIds = [reporterId, inquirerId, outsiderId, satpamId].filter(Boolean);
     const testItemIds = [foundItemId, lostItemId].filter(Boolean);
 
     if (testItemIds.length > 0) {
@@ -557,5 +563,75 @@ describe("Lost & Found Backend API Integration", () => {
     });
     expect(cancelLost.status).toBe(200);
     expect(cancelLost.json.data.status).toBe("cancelled");
+  });
+
+  it("enforces BOLA 403 on claims/chat, 404 on missing UUID, logout revocation (401), and rate limit (429)", async () => {
+    // 404 on non-existent item UUID
+    const notFoundItem = await requestJson(
+      "/api/items/00000000-0000-0000-0000-000000000000"
+    );
+    expect(notFoundItem.status).toBe(404);
+
+    // Register a third unrelated user (outsider)
+    const regOutsider = await requestJson("/api/auth/register", {
+      method: "POST",
+      headers: { "x-forwarded-for": "10.0.1.50" },
+      body: {
+        email: OUTSIDER_EMAIL,
+        password: "Password123!",
+        fullName: "Outsider Mahasiswa",
+        userType: "mahasiswa",
+        identityNumber: `2410599${TEST_RUN_ID.slice(-3)}`,
+      },
+    });
+    expect(regOutsider.status).toBe(201);
+    outsiderToken = regOutsider.json.data.token;
+    outsiderId = regOutsider.json.data.user.id;
+
+    // BOLA 403: outsider cannot view BAST claim or private chat room messages
+    const claimForbidden = await requestJson(`/api/claims/${claimId}`, {
+      token: outsiderToken,
+    });
+    expect(claimForbidden.status).toBe(403);
+
+    const chatForbidden = await requestJson(
+      `/api/chat/rooms/${chatRoomId}/messages`,
+      { token: outsiderToken }
+    );
+    expect(chatForbidden.status).toBe(403);
+
+    // Logout revokes token so subsequent use returns 401
+    const meBeforeLogout = await requestJson("/api/auth/me", {
+      token: outsiderToken,
+    });
+    expect(meBeforeLogout.status).toBe(200);
+
+    const logoutRes = await requestJson("/api/auth/logout", {
+      method: "POST",
+      token: outsiderToken,
+    });
+    expect(logoutRes.status).toBe(200);
+
+    const meAfterLogout = await requestJson("/api/auth/me", {
+      token: outsiderToken,
+    });
+    expect(meAfterLogout.status).toBe(401);
+
+    // Rate limiter triggers 429 on 6th login attempt within 1 minute from same IP
+    for (let i = 0; i < 5; i++) {
+      const attempt = await requestJson("/api/auth/login", {
+        method: "POST",
+        headers: { "x-forwarded-for": "10.99.99.99" },
+        body: { email: OUTSIDER_EMAIL, password: "WrongPassword!" },
+      });
+      expect(attempt.status).toBe(401);
+    }
+
+    const throttled = await requestJson("/api/auth/login", {
+      method: "POST",
+      headers: { "x-forwarded-for": "10.99.99.99" },
+      body: { email: OUTSIDER_EMAIL, password: "WrongPassword!" },
+    });
+    expect(throttled.status).toBe(429);
   });
 });

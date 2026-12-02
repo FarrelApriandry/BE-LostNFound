@@ -33,24 +33,31 @@ Backend menggunakan pendekatan **Modular Monolith** dengan pemisahan tanggung ja
 ```text
 BE-LostNFound/
 ├── drizzle.config.ts                # Konfigurasi drizzle-kit (memakai DATABASE_URL direct)
-├── package.json                     # Scripts: dev, start, db:push, db:seed, typecheck, test
+├── drizzle/                         # File migrasi SQL Drizzle yang di-generate dari schema
+├── package.json                     # Scripts: dev, start, db:push, db:migrate, db:seed, typecheck, test
 ├── tsconfig.json                    # Konfigurasi TypeScript strict + @/* path alias
+├── .github/workflows/ci.yml         # CI otomatis (typecheck, migrate, seed, bun test)
 ├── .env.example                     # Template environment variables
 ├── docs/
 │   ├── SRS.md                       # Dokumen SRS acuan utama
 │   ├── LaporanAnalisis.md           # Analisis masalah & kebutuhan stakeholder
 │   └── schema_old_lnf_db.sql        # Referensi skema prototipe lama
 ├── tests/
-│   └── api.test.ts                  # Unit & integration tests (HTTP + DB + WebSocket + PDF)
+│   └── api.test.ts                  # Unit & integration tests (HTTP + DB + WebSocket + PDF + 429 + BOLA)
 └── src/
-    ├── index.ts                     # Entrypoint Elysia, CORS, Swagger, global error handler, mount routes
+    ├── index.ts                     # Entrypoint Elysia, CORS, Swagger/Scalar, global error handler
     ├── db/
     │   ├── index.ts                 # Client postgres.js (pooled), instance Drizzle, & checkDatabaseHealth()
-    │   ├── schema.ts                # Definisi 6 tabel PostgreSQL, CHECK constraints, indeks, & relations
+    │   ├── schema.ts                # Definisi 7 tabel PostgreSQL (6 domain + revoked_tokens), constraints, indeks
     │   └── seed.ts                  # Seeder idempoten 4 Pos Satpam kampus (+ opsional akun demo)
     ├── middlewares/
     │   ├── security.middleware.ts   # HTTP security headers (nosniff, DENY frame, referrer policy)
-    │   └── auth.middleware.ts       # Plugin JWT derive user & macro isAuth / roles (RBAC guard)
+    │   ├── rate-limit.middleware.ts # Rate limiting IP (5/min auth, 60/min API -> 429)
+    │   └── auth.middleware.ts       # Plugin JWT (+ jti revocation check) & macro isAuth / roles (RBAC)
+    ├── policies/
+    │   ├── item.policy.ts           # Otorisasi object-level laporan barang (OWASP API1)
+    │   ├── claim.policy.ts          # Otorisasi object-level dokumen BAST
+    │   └── chat.policy.ts           # Otorisasi partisipan ruang obrolan
     ├── utils/
     │   ├── response.ts              # Helper apiSuccess, apiPaginated, apiError, & class AppError
     │   ├── validation.ts            # Helper Zod parseOrThrow & parseUuidParam
@@ -77,13 +84,15 @@ bun install
 # 2. Salin konfigurasi environment (jika belum ada)
 cp .env.example .env
 
-# 3. Sinkronkan skema tabel ke Neon PostgreSQL
-bun run db:push
+# 3. Jalankan migrasi SQL atau sinkronkan skema tabel ke PostgreSQL
+bun run db:migrate
+# atau: bun run db:push
 
 # 4. Seed 4 data master Pos Satpam resmi kampus
 bun run db:seed
 
 # (Opsional) Seed beserta akun demo development (password: password123)
+# Akun: satpam@kampus.ac.id (admin_satpam), superadmin@kampus.ac.id (superadmin), mahasiswa@kampus.ac.id (user)
 SEED_DEMO_USERS=true bun run db:seed
 ```
 
@@ -139,6 +148,7 @@ profiles ──(1:N)──▶ items ──(N:1)──▶ security_posts
 4. **`claim_validations`**: Rekam **Berita Acara Serah Terima (BAST) Digital** bersifat *append-only* dengan relasi **1-to-1** (`item_id` unique) dan mengikat petugas validator (`security_officer_id`) serta pos penyerahan (`security_post_id`).
 5. **`chat_rooms`**: Ruang obrolan unik per kombinasi `(item_id, inquirer_id, owner_id)`.
 6. **`chat_messages`**: Histori pesan per room dengan flag `is_system_message` (pesan sistem saat BAST terbit) dan `is_read`.
+7. **`revoked_tokens`**: Daftar hitam `jti` token JWT yang telah dicabut melalui `POST /api/auth/logout` hingga waktu `expires_at` terlewati.
 
 ### Siklus Hidup Status Barang (`items.status`)
 ```text
@@ -163,12 +173,14 @@ profiles ──(1:N)──▶ items ──(N:1)──▶ security_posts
 
 ## 5. Autentikasi, RBAC, & Format Response Standar
 
-### 5.1 Mekanisme Auth & RBAC (`src/middlewares/auth.middleware.ts`)
+### 5.1 Mekanisme Auth, RBAC, Policy, & Rate Limiting
 - Setiap endpoint terproteksi membaca header `Authorization: Bearer <JWT>`.
-- Token diverifikasi melalui `@elysiajs/jwt` dan di-derive ke `user` (`id`, `email`, `role`, `userType`, `fullName`, `identityNumber`).
-- Macro Elysia 1.4:
-  - `isAuth: true` → menolak request tanpa token valid dengan HTTP **401**.
-  - `roles: ["admin_satpam", "superadmin"]` → menolak user tanpa token dengan **401**, dan menolak role non-admin (mis. `'user'`) dengan **403 Forbidden**.
+- Token diverifikasi melalui `@elysiajs/jwt` dan dicek terhadap tabel `revoked_tokens` (`jti`).
+- Macro Elysia 1.4 (`src/middlewares/auth.middleware.ts`):
+  - `isAuth: true` → menolak request tanpa token valid / sudah logout dengan HTTP **401**.
+  - `roles: ["admin_satpam", "superadmin"]` → menolak user tanpa token dengan **401**, dan menolak role non-admin dengan **403 Forbidden**.
+- Object-Level Policies (`src/policies/`): mengecek kepemilikan laporan (`item.policy.ts`), hak lihat dokumen BAST (`claim.policy.ts`), dan keanggotaan room chat (`chat.policy.ts`).
+- Rate Limiter (`src/middlewares/rate-limit.middleware.ts`): membatasi `/api/auth/login` & `/api/auth/register` maks **5 req/menit/IP** serta `/api/*` umum maks **60 req/menit/IP** (mengembalikan HTTP **429**).
 
 ### 5.2 Format Response Konsisten (`src/utils/response.ts`)
 - **Sukses**:
@@ -211,8 +223,9 @@ Base URL lokal: `http://localhost:5000` | Swagger UI: `http://localhost:5000/swa
 ### 6.2 Modul Auth (`/api/auth`)
 | Method | Endpoint | Akses | Body / Query | Deskripsi |
 | :--- | :--- | :--- | :--- | :--- |
-| `POST` | `/api/auth/register` | Publik | `{ email, password (>=6), fullName, userType, identityNumber, facultyOrUnit?, phoneNumber? }` | Daftar akun civitas (`role` dipaksa `'user'`), mengembalikan `{ token, user }` |
-| `POST` | `/api/auth/login` | Publik | `{ email, password }` | Autentikasi civitas/satpam, mengembalikan `{ token, user }` |
+| `POST` | `/api/auth/register` | Publik (5/min) | `{ email, password (>=6), fullName, userType, identityNumber, facultyOrUnit?, phoneNumber? }` | Daftar akun civitas (`role` dipaksa `'user'`), mengembalikan `{ token, user }` |
+| `POST` | `/api/auth/login` | Publik (5/min) | `{ email, password }` | Autentikasi civitas/satpam, mengembalikan `{ token, user }` |
+| `POST` | `/api/auth/logout` | Bearer JWT | — | Mencabut token JWT aktif ke `revoked_tokens` (token lama ditolak `401`) |
 | `GET` | `/api/auth/me` | Bearer JWT | — | Mengambil profil pengguna aktif |
 | `PATCH` | `/api/auth/me` | Bearer JWT | `{ fullName?, facultyOrUnit?, phoneNumber?, avatarUrl? }` | Memperbarui profil pengguna aktif |
 
