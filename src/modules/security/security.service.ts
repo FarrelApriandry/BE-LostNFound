@@ -2,6 +2,7 @@ import { asc, eq } from "drizzle-orm";
 import { db } from "../../db";
 import { items, securityPosts } from "../../db/schema";
 import { AppError } from "../../utils/response";
+import { appCache, invalidateCatalogCaches } from "../../utils/cache";
 import type {
   SecurityClaimStatusInput,
   SecurityIntakeInput,
@@ -13,14 +14,23 @@ export const securityService = {
    * Lists campus security posts (FR-SECPOS).
    */
   async listPosts(includeInactive = false) {
-    if (includeInactive) {
-      return db.select().from(securityPosts).orderBy(asc(securityPosts.postName));
-    }
-    return db
-      .select()
-      .from(securityPosts)
-      .where(eq(securityPosts.isActive, true))
-      .orderBy(asc(securityPosts.postName));
+    return appCache.getOrSet(
+      `security:posts:${includeInactive ? "all" : "active"}`,
+      300_000,
+      async () => {
+        if (includeInactive) {
+          return db
+            .select()
+            .from(securityPosts)
+            .orderBy(asc(securityPosts.postName));
+        }
+        return db
+          .select()
+          .from(securityPosts)
+          .where(eq(securityPosts.isActive, true))
+          .orderBy(asc(securityPosts.postName));
+      }
+    );
   },
 
   /**
@@ -76,6 +86,7 @@ export const securityService = {
       .where(eq(items.id, itemId))
       .returning();
 
+    invalidateCatalogCaches();
     return {
       item: updated,
       securityPost: post,
@@ -131,6 +142,7 @@ export const securityService = {
       .where(eq(items.id, itemId))
       .returning();
 
+    invalidateCatalogCaches();
     return {
       item: updated,
       securityPost: post,
@@ -183,6 +195,7 @@ export const securityService = {
       .where(eq(items.id, itemId))
       .returning();
 
+    invalidateCatalogCaches();
     return updated;
   },
 };

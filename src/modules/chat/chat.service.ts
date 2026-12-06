@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, ne, or } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, ne, or } from "drizzle-orm";
 import { db } from "../../db";
 import { chatMessages, chatRooms, items, profiles } from "../../db/schema";
 import { chatPolicy } from "../../policies/chat.policy";
@@ -89,47 +89,61 @@ export const chatService = {
       )
       .orderBy(desc(chatRooms.updatedAt));
 
-    const enriched = await Promise.all(
-      rooms.map(async (room) => {
-        const counterpartId =
-          room.inquirerId === userId ? room.ownerId : room.inquirerId;
+    if (rooms.length === 0) {
+      return [];
+    }
 
-        const [[counterpart], [lastMessage]] = await Promise.all([
-          db
-            .select({
-              id: profiles.id,
-              fullName: profiles.fullName,
-              userType: profiles.userType,
-              avatarUrl: profiles.avatarUrl,
-            })
-            .from(profiles)
-            .where(eq(profiles.id, counterpartId))
-            .limit(1),
-          db
-            .select({
-              id: chatMessages.id,
-              senderId: chatMessages.senderId,
-              message: chatMessages.message,
-              isSystemMessage: chatMessages.isSystemMessage,
-              createdAt: chatMessages.createdAt,
-            })
-            .from(chatMessages)
-            .where(eq(chatMessages.roomId, room.id))
-            .orderBy(desc(chatMessages.createdAt))
-            .limit(1),
-        ]);
-
-        return {
-          ...room,
-          isLocked:
-            room.itemStatus === "resolved" || room.itemStatus === "cancelled",
-          counterpart: counterpart || null,
-          lastMessage: lastMessage || null,
-        };
-      })
+    const roomIds = rooms.map((room) => room.id);
+    const counterpartIds = Array.from(
+      new Set(
+        rooms.map((room) =>
+          room.inquirerId === userId ? room.ownerId : room.inquirerId
+        )
+      )
     );
 
-    return enriched;
+    // Batch fetch counterpart profiles and latest message per room (eliminates 1 + 2N N+1 queries)
+    const [counterpartRows, lastMessageRows] = await Promise.all([
+      db
+        .select({
+          id: profiles.id,
+          fullName: profiles.fullName,
+          userType: profiles.userType,
+          avatarUrl: profiles.avatarUrl,
+        })
+        .from(profiles)
+        .where(inArray(profiles.id, counterpartIds)),
+      db
+        .selectDistinctOn([chatMessages.roomId], {
+          id: chatMessages.id,
+          roomId: chatMessages.roomId,
+          senderId: chatMessages.senderId,
+          message: chatMessages.message,
+          isSystemMessage: chatMessages.isSystemMessage,
+          createdAt: chatMessages.createdAt,
+        })
+        .from(chatMessages)
+        .where(inArray(chatMessages.roomId, roomIds))
+        .orderBy(chatMessages.roomId, desc(chatMessages.createdAt)),
+    ]);
+
+    const counterpartMap = new Map(counterpartRows.map((p) => [p.id, p]));
+    const lastMessageMap = new Map(
+      lastMessageRows.map(({ roomId, ...msg }) => [roomId, msg])
+    );
+
+    return rooms.map((room) => {
+      const counterpartId =
+        room.inquirerId === userId ? room.ownerId : room.inquirerId;
+
+      return {
+        ...room,
+        isLocked:
+          room.itemStatus === "resolved" || room.itemStatus === "cancelled",
+        counterpart: counterpartMap.get(counterpartId) || null,
+        lastMessage: lastMessageMap.get(room.id) || null,
+      };
+    });
   },
 
   /**
@@ -237,16 +251,17 @@ export const chatService = {
       })
       .returning();
 
-    await db
-      .update(chatRooms)
-      .set({ updatedAt: now })
-      .where(eq(chatRooms.id, roomId));
-
-    const [sender] = await db
-      .select({ fullName: profiles.fullName, role: profiles.role })
-      .from(profiles)
-      .where(eq(profiles.id, senderId))
-      .limit(1);
+    const [, [sender]] = await Promise.all([
+      db
+        .update(chatRooms)
+        .set({ updatedAt: now })
+        .where(eq(chatRooms.id, roomId)),
+      db
+        .select({ fullName: profiles.fullName, role: profiles.role })
+        .from(profiles)
+        .where(eq(profiles.id, senderId))
+        .limit(1),
+    ]);
 
     return {
       ...saved,

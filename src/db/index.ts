@@ -8,8 +8,15 @@ const connectionString =
   process.env.DATABASE_URL ||
   "postgresql://postgres:postgres@localhost:5432/lostnfound";
 
-// Disable prepare for PgBouncer / Neon transaction pooler compatibility
-export const client: Sql = postgres(connectionString, { prepare: false });
+const isServerless = Boolean(process.env.VERCEL);
+
+// Disable prepare for PgBouncer / Neon transaction pooler compatibility and tune connection reuse
+export const client: Sql = postgres(connectionString, {
+  prepare: false,
+  max: isServerless ? 5 : 15,
+  idle_timeout: 20,
+  connect_timeout: 10,
+});
 export const db = drizzle(client, { schema });
 export { schema };
 

@@ -2,6 +2,7 @@ import { and, desc, eq, gte, ilike, lte, or, sql } from "drizzle-orm";
 import { db } from "../../db";
 import { items, profiles, securityPosts } from "../../db/schema";
 import { itemPolicy } from "../../policies/item.policy";
+import { appCache, invalidateCatalogCaches } from "../../utils/cache";
 import { AppError } from "../../utils/response";
 import type { CreateItemInput, ListItemsQuery, UpdateItemInput } from "./items.schema";
 
@@ -47,105 +48,111 @@ export const itemsService = {
 
     const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
     const offset = (query.page - 1) * query.limit;
+    const cacheKey = `items:list:${JSON.stringify(query)}`;
 
-    const [{ total }] = await db
-      .select({ total: sql<number>`count(*)::int` })
-      .from(items)
-      .where(whereClause);
+    return appCache.getOrSet(cacheKey, 15_000, async () => {
+      const [[{ total }], rows] = await Promise.all([
+        db
+          .select({ total: sql<number>`count(*)::int` })
+          .from(items)
+          .where(whereClause),
+        db
+          .select({
+            id: items.id,
+            userId: items.userId,
+            title: items.title,
+            description: items.description,
+            category: items.category,
+            type: items.type,
+            location: items.location,
+            imageUrl: items.imageUrl,
+            status: items.status,
+            securityPostId: items.securityPostId,
+            storageLockerNumber: items.storageLockerNumber,
+            securityReceivedAt: items.securityReceivedAt,
+            createdAt: items.createdAt,
+            updatedAt: items.updatedAt,
+            reporterName: profiles.fullName,
+            reporterUserType: profiles.userType,
+            reporterUnit: profiles.facultyOrUnit,
+            securityPostName: securityPosts.postName,
+            securityPostLocation: securityPosts.locationDescription,
+            securityPostPhone: securityPosts.phoneExtension,
+          })
+          .from(items)
+          .leftJoin(profiles, eq(items.userId, profiles.id))
+          .leftJoin(securityPosts, eq(items.securityPostId, securityPosts.id))
+          .where(whereClause)
+          .orderBy(desc(items.createdAt))
+          .limit(query.limit)
+          .offset(offset),
+      ]);
 
-    const rows = await db
-      .select({
-        id: items.id,
-        userId: items.userId,
-        title: items.title,
-        description: items.description,
-        category: items.category,
-        type: items.type,
-        location: items.location,
-        imageUrl: items.imageUrl,
-        status: items.status,
-        securityPostId: items.securityPostId,
-        storageLockerNumber: items.storageLockerNumber,
-        securityReceivedAt: items.securityReceivedAt,
-        createdAt: items.createdAt,
-        updatedAt: items.updatedAt,
-        reporterName: profiles.fullName,
-        reporterUserType: profiles.userType,
-        reporterUnit: profiles.facultyOrUnit,
-        securityPostName: securityPosts.postName,
-        securityPostLocation: securityPosts.locationDescription,
-        securityPostPhone: securityPosts.phoneExtension,
-      })
-      .from(items)
-      .leftJoin(profiles, eq(items.userId, profiles.id))
-      .leftJoin(securityPosts, eq(items.securityPostId, securityPosts.id))
-      .where(whereClause)
-      .orderBy(desc(items.createdAt))
-      .limit(query.limit)
-      .offset(offset);
+      const totalPages = Math.max(1, Math.ceil(total / query.limit));
 
-    const totalPages = Math.max(1, Math.ceil(total / query.limit));
-
-    return {
-      items: rows,
-      meta: {
-        page: query.page,
-        limit: query.limit,
-        total,
-        totalPages,
-      },
-    };
+      return {
+        items: rows,
+        meta: {
+          page: query.page,
+          limit: query.limit,
+          total,
+          totalPages,
+        },
+      };
+    });
   },
 
   /**
    * Retrieves full detail of a single item including reporter and security post info.
    */
   async getById(itemId: string) {
-    const [row] = await db
-      .select({
-        id: items.id,
-        userId: items.userId,
-        title: items.title,
-        description: items.description,
-        category: items.category,
-        type: items.type,
-        location: items.location,
-        imageUrl: items.imageUrl,
-        contactInfo: items.contactInfo,
-        status: items.status,
-        securityPostId: items.securityPostId,
-        storageLockerNumber: items.storageLockerNumber,
-        securityReceivedAt: items.securityReceivedAt,
-        securityReceivedBy: items.securityReceivedBy,
-        createdAt: items.createdAt,
-        updatedAt: items.updatedAt,
-        reporter: {
-          id: profiles.id,
-          fullName: profiles.fullName,
-          userType: profiles.userType,
-          facultyOrUnit: profiles.facultyOrUnit,
-        },
-        securityPost: {
-          id: securityPosts.id,
-          postName: securityPosts.postName,
-          locationDescription: securityPosts.locationDescription,
-          phoneExtension: securityPosts.phoneExtension,
-        },
-      })
-      .from(items)
-      .leftJoin(profiles, eq(items.userId, profiles.id))
-      .leftJoin(securityPosts, eq(items.securityPostId, securityPosts.id))
-      .where(eq(items.id, itemId))
-      .limit(1);
+    return appCache.getOrSet(`items:detail:${itemId}`, 15_000, async () => {
+      const [row] = await db
+        .select({
+          id: items.id,
+          userId: items.userId,
+          title: items.title,
+          description: items.description,
+          category: items.category,
+          type: items.type,
+          location: items.location,
+          imageUrl: items.imageUrl,
+          contactInfo: items.contactInfo,
+          status: items.status,
+          securityPostId: items.securityPostId,
+          storageLockerNumber: items.storageLockerNumber,
+          securityReceivedAt: items.securityReceivedAt,
+          securityReceivedBy: items.securityReceivedBy,
+          createdAt: items.createdAt,
+          updatedAt: items.updatedAt,
+          reporter: {
+            id: profiles.id,
+            fullName: profiles.fullName,
+            userType: profiles.userType,
+            facultyOrUnit: profiles.facultyOrUnit,
+          },
+          securityPost: {
+            id: securityPosts.id,
+            postName: securityPosts.postName,
+            locationDescription: securityPosts.locationDescription,
+            phoneExtension: securityPosts.phoneExtension,
+          },
+        })
+        .from(items)
+        .leftJoin(profiles, eq(items.userId, profiles.id))
+        .leftJoin(securityPosts, eq(items.securityPostId, securityPosts.id))
+        .where(eq(items.id, itemId))
+        .limit(1);
 
-    if (!row) {
-      throw new AppError(404, "Laporan barang tidak ditemukan.");
-    }
+      if (!row) {
+        throw new AppError(404, "Laporan barang tidak ditemukan.");
+      }
 
-    return {
-      ...row,
-      securityPost: row.securityPost?.id ? row.securityPost : null,
-    };
+      return {
+        ...row,
+        securityPost: row.securityPost?.id ? row.securityPost : null,
+      };
+    });
   },
 
   /**
@@ -167,6 +174,7 @@ export const itemsService = {
       })
       .returning();
 
+    invalidateCatalogCaches();
     return created;
   },
 
@@ -207,6 +215,7 @@ export const itemsService = {
       .where(eq(items.id, itemId))
       .returning();
 
+    invalidateCatalogCaches();
     return updated;
   },
 
@@ -235,6 +244,7 @@ export const itemsService = {
       .where(eq(items.id, itemId))
       .returning();
 
+    invalidateCatalogCaches();
     return cancelled;
   },
 };

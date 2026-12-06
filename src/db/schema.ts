@@ -130,6 +130,7 @@ export const items = pgTable(
     updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => [
+    index("idx_items_user_id").on(table.userId),
     index("idx_items_status_type").on(table.status, table.type),
     index("idx_items_security_post").on(table.securityPostId),
     index("idx_items_created_at").on(table.createdAt.desc()),
@@ -144,31 +145,35 @@ export const items = pgTable(
 /**
  * 4. Claim Validations Table (Berita Acara Serah Terima / BAST Digital - Append-Only)
  */
-export const claimValidations = pgTable("claim_validations", {
-  id: uuid("id").defaultRandom().primaryKey(),
-  itemId: uuid("item_id")
-    .notNull()
-    .unique()
-    .references(() => items.id, { onDelete: "cascade" }),
-  securityOfficerId: uuid("security_officer_id")
-    .notNull()
-    .references(() => profiles.id, { onDelete: "restrict" }),
-  securityPostId: uuid("security_post_id")
-    .notNull()
-    .references(() => securityPosts.id, { onDelete: "restrict" }),
-  claimantName: varchar("claimant_name", { length: 255 }).notNull(),
-  claimantIdentityNumber: varchar("claimant_identity_number", { length: 100 }).notNull(),
-  claimantUserType: varchar("claimant_user_type", { length: 50 })
-    .default("mahasiswa")
-    .notNull(),
-  claimantPhone: varchar("claimant_phone", { length: 50 }).notNull(),
-  proofDescription: text("proof_description").notNull(),
-  claimantIdPhotoUrl: text("claimant_id_photo_url"),
-  handoverPhotoUrl: text("handover_photo_url").notNull(),
-  officerNotes: text("officer_notes"),
-  handoverAt: timestamp("handover_at", { withTimezone: true }).defaultNow().notNull(),
-  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
-});
+export const claimValidations = pgTable(
+  "claim_validations",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    itemId: uuid("item_id")
+      .notNull()
+      .unique()
+      .references(() => items.id, { onDelete: "cascade" }),
+    securityOfficerId: uuid("security_officer_id")
+      .notNull()
+      .references(() => profiles.id, { onDelete: "restrict" }),
+    securityPostId: uuid("security_post_id")
+      .notNull()
+      .references(() => securityPosts.id, { onDelete: "restrict" }),
+    claimantName: varchar("claimant_name", { length: 255 }).notNull(),
+    claimantIdentityNumber: varchar("claimant_identity_number", { length: 100 }).notNull(),
+    claimantUserType: varchar("claimant_user_type", { length: 50 })
+      .default("mahasiswa")
+      .notNull(),
+    claimantPhone: varchar("claimant_phone", { length: 50 }).notNull(),
+    proofDescription: text("proof_description").notNull(),
+    claimantIdPhotoUrl: text("claimant_id_photo_url"),
+    handoverPhotoUrl: text("handover_photo_url").notNull(),
+    officerNotes: text("officer_notes"),
+    handoverAt: timestamp("handover_at", { withTimezone: true }).defaultNow().notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [index("idx_claim_validations_handover_at").on(table.handoverAt.desc())]
+);
 
 /**
  * 5. Chat Rooms Table (Ruang Obrolan Terkait Barang)
@@ -195,7 +200,9 @@ export const chatRooms = pgTable(
       table.inquirerId,
       table.ownerId
     ),
+    index("idx_chat_rooms_item_id").on(table.itemId),
     index("idx_chat_rooms_participants").on(table.inquirerId, table.ownerId),
+    index("idx_chat_rooms_updated_at").on(table.updatedAt.desc()),
   ]
 );
 
@@ -217,7 +224,10 @@ export const chatMessages = pgTable(
     isRead: boolean("is_read").default(false).notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   },
-  (table) => [index("idx_chat_messages_room").on(table.roomId, table.createdAt.asc())]
+  (table) => [
+    index("idx_chat_messages_room").on(table.roomId, table.createdAt.asc()),
+    index("idx_chat_messages_room_desc").on(table.roomId, table.createdAt.desc()),
+  ]
 );
 
 /**

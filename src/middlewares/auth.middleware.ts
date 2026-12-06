@@ -3,6 +3,7 @@ import { jwt } from "@elysiajs/jwt";
 import { eq } from "drizzle-orm";
 import { db } from "../db";
 import { revokedTokens, type UserRole, type UserType } from "../db/schema";
+import { TtlCache } from "../utils/cache";
 import { apiError } from "../utils/response";
 
 export interface AuthUser {
@@ -27,17 +28,30 @@ export function isSecurityAdmin(role?: string | null): boolean {
   return role === "admin_satpam" || role === "superadmin";
 }
 
+const TOKEN_REVOCATION_CACHE_TTL_MS = 10_000;
+const tokenRevocationCache = new TtlCache(2_000);
+
 /**
- * Checks whether a JWT ID (jti) has been explicitly revoked via logout.
+ * Immediately marks a JWT ID (jti) as revoked in the local instance cache.
+ */
+export function markTokenRevoked(jti: string): void {
+  tokenRevocationCache.set(`jti:${jti}`, true, 10 * 60_000);
+}
+
+/**
+ * Checks whether a JWT ID (jti) has been explicitly revoked via logout (cached with short TTL).
  */
 export async function isTokenRevoked(jti?: string): Promise<boolean> {
   if (!jti) return false;
-  const [found] = await db
-    .select({ id: revokedTokens.id })
-    .from(revokedTokens)
-    .where(eq(revokedTokens.jti, jti))
-    .limit(1);
-  return Boolean(found);
+  const cacheKey = `jti:${jti}`;
+  return tokenRevocationCache.getOrSet(cacheKey, TOKEN_REVOCATION_CACHE_TTL_MS, async () => {
+    const [found] = await db
+      .select({ id: revokedTokens.id })
+      .from(revokedTokens)
+      .where(eq(revokedTokens.jti, jti))
+      .limit(1);
+    return Boolean(found);
+  });
 }
 
 /**

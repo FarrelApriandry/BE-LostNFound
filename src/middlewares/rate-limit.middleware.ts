@@ -13,7 +13,24 @@ export interface RateLimitOptions {
   message?: string;
 }
 
+const MAX_BUCKETS = 10_000;
+const PRUNE_EVERY_N_CHECKS = 100;
+
 const buckets = new Map<string, RateLimitEntry>();
+let checkCounter = 0;
+
+function pruneExpiredBuckets(now: number): void {
+  for (const [key, entry] of buckets) {
+    if (entry.resetAt <= now) {
+      buckets.delete(key);
+    }
+  }
+  while (buckets.size >= MAX_BUCKETS) {
+    const oldestKey = buckets.keys().next().value;
+    if (oldestKey === undefined) break;
+    buckets.delete(oldestKey);
+  }
+}
 
 function getClientIdentifier(headers: Record<string, string | undefined>): string {
   const forwarded = headers["x-forwarded-for"];
@@ -45,6 +62,12 @@ export function createRateLimiter(options: RateLimitOptions) {
     { as: "scoped" },
     ({ headers, set }) => {
       const now = Date.now();
+      checkCounter += 1;
+      if (checkCounter >= PRUNE_EVERY_N_CHECKS || buckets.size >= MAX_BUCKETS) {
+        checkCounter = 0;
+        pruneExpiredBuckets(now);
+      }
+
       const clientIp = getClientIdentifier(headers);
       const bucketKey = `${keyPrefix}:${clientIp}`;
 

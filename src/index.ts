@@ -2,6 +2,7 @@ import { Elysia } from "elysia";
 import { cors } from "@elysiajs/cors";
 import { swagger } from "@elysiajs/swagger";
 import { checkDatabaseHealth } from "./db";
+import { performanceMiddleware } from "./middlewares/performance.middleware";
 import { createRateLimiter } from "./middlewares/rate-limit.middleware";
 import { securityHeaders } from "./middlewares/security.middleware";
 import { adminController } from "./modules/admin/admin.controller";
@@ -23,6 +24,7 @@ const apiRateLimiter = createRateLimiter({
 
 export const app = new Elysia()
   .use(securityHeaders)
+  .use(performanceMiddleware)
   .use(
     cors({
       origin: process.env.CORS_ORIGIN || "*",
@@ -32,7 +34,8 @@ export const app = new Elysia()
   )
   .use(
     swagger({
-      path: "/swagger",
+      path: "/docs-legacy",
+      specPath: "/swagger/json",
       documentation: {
         info: {
           title: "Lost & Found Kampus API",
@@ -107,6 +110,120 @@ export const app = new Elysia()
       timestamp: new Date().toISOString(),
     });
   })
+  .get(
+    "/swagger",
+    ({ set }) => {
+      set.headers["content-type"] = "text/html; charset=utf-8";
+      return `<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Lost &amp; Found Kampus API — Dokumentasi OpenAPI</title>
+    <meta name="description" content="Dokumentasi REST API &amp; WebSocket Sistem Informasi Terpadu Lost &amp; Found Kampus berbasis ElysiaJS, Bun, dan Neon PostgreSQL." />
+    <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
+    <link rel="dns-prefetch" href="https://cdn.jsdelivr.net" />
+    <style>
+      *, *::before, *::after { box-sizing: border-box; }
+      html, body { margin: 0; padding: 0; background: #0f1117; color: #f4f4f5; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; line-height: 1.5; }
+      .lnf-topbar { padding: 16px 24px; background: #161922; border-bottom: 1px solid #272b36; display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; }
+      .lnf-topbar h1 { margin: 0; font-size: 1.1rem; font-weight: 700; color: #ffffff; }
+      .lnf-topbar p { margin: 2px 0 0; font-size: 0.875rem; color: #d4d4d8; }
+      .lnf-badges { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+      .lnf-badge { font-size: 0.82rem; padding: 6px 12px; border-radius: 8px; background: #232838; color: #f4f4f5; border: 1px solid #3f4760; text-decoration: none; }
+      .lnf-btn { font-size: 0.85rem; font-weight: 600; padding: 8px 16px; border-radius: 8px; background: #2563eb; color: #ffffff; border: 1px solid #3b82f6; cursor: pointer; }
+      .lnf-btn:hover { background: #1d4ed8; }
+      .lnf-main { max-width: 1040px; margin: 0 auto; padding: 28px 24px; min-height: calc(100vh - 76px); }
+      .lnf-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; margin-top: 20px; }
+      .lnf-card { background: #161922; border: 1px solid #272b36; border-radius: 10px; padding: 16px 18px; }
+      .lnf-card h2 { margin: 0 0 8px; font-size: 0.98rem; color: #ffffff; }
+      .lnf-card ul { margin: 0; padding-left: 18px; font-size: 0.86rem; color: #d4d4d8; }
+      .lnf-card li { margin: 4px 0; }
+      code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.82em; color: #93c5fd; }
+      #scalar-mount { margin-top: 20px; }
+    </style>
+  </head>
+  <body>
+    <header class="lnf-topbar">
+      <div>
+        <h1>Lost &amp; Found Kampus API (v1.0.0)</h1>
+        <p>REST API &amp; WebSocket Backend &bull; ElysiaJS + Bun + Neon PostgreSQL + Drizzle ORM</p>
+      </div>
+      <nav class="lnf-badges" aria-label="Tautan API">
+        <a class="lnf-badge" href="/swagger/json">OpenAPI Spec (JSON)</a>
+        <a class="lnf-badge" href="/health">Health Check</a>
+        <button id="load-scalar-btn" type="button" class="lnf-btn">Buka Interactive Scalar UI</button>
+      </nav>
+    </header>
+    <main class="lnf-main">
+      <div id="facade-overview">
+        <p style="margin:0;color:#e4e4e7;">
+          Endpoint dokumentasi interaktif menggunakan pola <strong>On-Demand Facade</strong> untuk mencegah blokir skrip pihak ketiga (~1 MB) saat pemuatan awal. Klik <strong>Buka Interactive Scalar UI</strong> untuk memuat playground Scalar lengkap.
+        </p>
+        <section class="lnf-grid" aria-label="Ringkasan Modul API">
+          <article class="lnf-card">
+            <h2>Auth &amp; Profil</h2>
+            <ul>
+              <li><code>POST /api/auth/register</code> — Registrasi civitas</li>
+              <li><code>POST /api/auth/login</code> — Autentikasi Bearer JWT</li>
+              <li><code>POST /api/auth/logout</code> — Cabut sesi (jti blacklist)</li>
+              <li><code>GET /api/auth/me</code> — Profil aktif</li>
+            </ul>
+          </article>
+          <article class="lnf-card">
+            <h2>Items &amp; Katalog</h2>
+            <ul>
+              <li><code>GET /api/items</code> — Penelusuran &amp; filter barang</li>
+              <li><code>GET /api/items/:id</code> — Detail laporan &amp; pos</li>
+              <li><code>POST /api/items</code> — Publikasi barang hilang/temuan</li>
+              <li><code>POST /api/items/presigned-upload</code> — Upload S3</li>
+            </ul>
+          </article>
+          <article class="lnf-card">
+            <h2>Pos Satpam &amp; Klaim BAST</h2>
+            <ul>
+              <li><code>GET /api/security/posts</code> — Daftar pos jaga</li>
+              <li><code>POST /api/security/items/:id/intake</code> — Intake loker</li>
+              <li><code>POST /api/claims/validate</code> — Terbitkan BAST</li>
+              <li><code>GET /api/claims/:id/pdf</code> — Ekspor PDF BAST</li>
+            </ul>
+          </article>
+          <article class="lnf-card">
+            <h2>Admin &amp; Real-time Chat</h2>
+            <ul>
+              <li><code>GET /api/admin/metrics</code> — KPI operasional</li>
+              <li><code>GET /api/admin/hotspots</code> — Lokasi rawan</li>
+              <li><code>GET /api/chat/rooms</code> — Daftar ruang obrolan</li>
+              <li><code>WS /ws/chat</code> — Pesan real-time WebSocket</li>
+            </ul>
+          </article>
+        </section>
+      </div>
+      <div id="scalar-mount"></div>
+    </main>
+    <script>
+      document.getElementById("load-scalar-btn").addEventListener("click", function () {
+        var btn = this;
+        btn.disabled = true;
+        btn.textContent = "Memuat Scalar UI...";
+        var overview = document.getElementById("facade-overview");
+        if (overview) overview.style.display = "none";
+        var mount = document.getElementById("scalar-mount");
+        var ref = document.createElement("script");
+        ref.id = "api-reference";
+        ref.setAttribute("data-url", "/swagger/json");
+        mount.appendChild(ref);
+        var script = document.createElement("script");
+        script.src = "https://cdn.jsdelivr.net/npm/@scalar/api-reference@latest/dist/browser/standalone.min.js";
+        script.crossOrigin = "anonymous";
+        document.body.appendChild(script);
+      });
+    </script>
+  </body>
+</html>`;
+    },
+    { detail: { hide: true } }
+  )
   .use(chatWsController)
   .group("/api", (api) =>
     api

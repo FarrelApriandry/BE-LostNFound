@@ -9,6 +9,7 @@ import {
   securityPosts,
 } from "../../db/schema";
 import { claimPolicy } from "../../policies/claim.policy";
+import { invalidateCatalogCaches } from "../../utils/cache";
 import { AppError } from "../../utils/response";
 import { createPrivateReadUrl } from "../../utils/storage";
 import { formatBastNumber, generateBastPdfBuffer } from "./bast-pdf";
@@ -127,6 +128,8 @@ export const claimsService = {
           .where(eq(chatRooms.itemId, input.itemId));
       }
 
+      invalidateCatalogCaches();
+
       return {
         bastNumber,
         claim,
@@ -157,37 +160,38 @@ export const claimsService = {
     const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
     const offset = (query.page - 1) * query.limit;
 
-    const [{ total }] = await db
-      .select({ total: sql<number>`count(*)::int` })
-      .from(claimValidations)
-      .leftJoin(items, eq(claimValidations.itemId, items.id))
-      .where(whereClause);
-
-    const rows = await db
-      .select({
-        id: claimValidations.id,
-        itemId: claimValidations.itemId,
-        claimantName: claimValidations.claimantName,
-        claimantIdentityNumber: claimValidations.claimantIdentityNumber,
-        claimantUserType: claimValidations.claimantUserType,
-        handoverAt: claimValidations.handoverAt,
-        createdAt: claimValidations.createdAt,
-        itemTitle: items.title,
-        itemCategory: items.category,
-        securityPostName: securityPosts.postName,
-        officerName: profiles.fullName,
-      })
-      .from(claimValidations)
-      .leftJoin(items, eq(claimValidations.itemId, items.id))
-      .leftJoin(
-        securityPosts,
-        eq(claimValidations.securityPostId, securityPosts.id)
-      )
-      .leftJoin(profiles, eq(claimValidations.securityOfficerId, profiles.id))
-      .where(whereClause)
-      .orderBy(desc(claimValidations.handoverAt))
-      .limit(query.limit)
-      .offset(offset);
+    const [[{ total }], rows] = await Promise.all([
+      db
+        .select({ total: sql<number>`count(*)::int` })
+        .from(claimValidations)
+        .leftJoin(items, eq(claimValidations.itemId, items.id))
+        .where(whereClause),
+      db
+        .select({
+          id: claimValidations.id,
+          itemId: claimValidations.itemId,
+          claimantName: claimValidations.claimantName,
+          claimantIdentityNumber: claimValidations.claimantIdentityNumber,
+          claimantUserType: claimValidations.claimantUserType,
+          handoverAt: claimValidations.handoverAt,
+          createdAt: claimValidations.createdAt,
+          itemTitle: items.title,
+          itemCategory: items.category,
+          securityPostName: securityPosts.postName,
+          officerName: profiles.fullName,
+        })
+        .from(claimValidations)
+        .leftJoin(items, eq(claimValidations.itemId, items.id))
+        .leftJoin(
+          securityPosts,
+          eq(claimValidations.securityPostId, securityPosts.id)
+        )
+        .leftJoin(profiles, eq(claimValidations.securityOfficerId, profiles.id))
+        .where(whereClause)
+        .orderBy(desc(claimValidations.handoverAt))
+        .limit(query.limit)
+        .offset(offset),
+    ]);
 
     return {
       claims: rows.map((row) => ({

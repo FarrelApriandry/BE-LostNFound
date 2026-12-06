@@ -321,3 +321,60 @@ bun run db:studio
 - Pastikan `JWT_SECRET` diganti dengan string acak minimal 32–64 karakter pada environment produksi.
 - Pastikan `CORS_ORIGIN` dibatasi ke domain resmi aplikasi web admin/kampus di produksi.
 - Untuk produksi dengan penyimpanan awan, isi seluruh variabel `AWS_ENDPOINT_URL_S3`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, dan `AWS_REGION` di `.env` agar unggahan otomatis berpindah dari fallback lokal ke S3-compatible storage.
+
+---
+
+## 10. Optimasi Performa & Benchmark (`baseline` vs `optimized`)
+
+Repositori ini menyediakan dua *branch* perbandingan untuk keperluan evaluasi performa sistem terintegrasi:
+- **`baseline`**: Kondisi awal implementasi backend sebelum optimasi, dilengkapi skrip benchmark (`benchmarks/`).
+- **`optimized`**: Implementasi backend yang telah dioptimasi dengan tetap menjaga 100% kelulusan *automated tests* (`14 pass, 0 fail`).
+
+### 10.1 Ringkasan Perubahan Optimasi (`optimized`)
+1. **Eliminasi N+1 Query & Paralelisasi SQL**:
+   - [`src/modules/chat/chat.service.ts`](src/modules/chat/chat.service.ts): Mengubah `listUserRooms` dari pola `1 + 2N` query menjadi 3 query tetap menggunakan batch `inArray` + PostgreSQL `DISTINCT ON (room_id)`, serta memparalelkan pembaruan room & pengambilan profil pengirim pada `sendMessage`.
+   - [`src/modules/items/items.service.ts`](src/modules/items/items.service.ts) & [`src/modules/claims/claims.service.ts`](src/modules/claims/claims.service.ts): Menjalankan `count(*)` dan `SELECT` paginasi secara paralel via `Promise.all`.
+   - [`src/modules/admin/admin.service.ts`](src/modules/admin/admin.service.ts): Mengonsolidasikan 5 query KPI pada `getMetrics()` menjadi 3 query agregasi paralel menggunakan `FILTER (WHERE ...)`.
+2. **In-Memory Singleflight TTL Cache & Invalidasi Mutasi**:
+   - [`src/utils/cache.ts`](src/utils/cache.ts): `TtlCache` berkapasitas terbatasi (`500` entri) dengan *singleflight request coalescing* pada `securityService.listPosts` (300s), `itemsService.list/getById` (15s), `adminService.getMetrics` (15s), dan `adminService.getHotspots` (30s), disertai `invalidateCatalogCaches()` di setiap jalur mutasi tulis.
+   - [`src/middlewares/auth.middleware.ts`](src/middlewares/auth.middleware.ts) & [`src/modules/auth/auth.service.ts`](src/modules/auth/auth.service.ts): Caching pengecekan `revoked_tokens` (TTL 10s) dengan *write-through* `markTokenRevoked(jti)` saat logout.
+3. **Indeks Basis Data, Tuning Connection Pool, & Pruning Rate Limiter**:
+   - [`src/db/schema.ts`](src/db/schema.ts): Penambahan 5 indeks B-Tree baru (`idx_items_user_id`, `idx_claim_validations_handover_at`, `idx_chat_rooms_item_id`, `idx_chat_rooms_updated_at`, `idx_chat_messages_room_desc`).
+   - [`src/db/index.ts`](src/db/index.ts): Tuning pool `postgres.js` (`max: 15` lokal / `5` serverless, `idle_timeout: 20`, `connect_timeout: 10`).
+   - [`src/middlewares/rate-limit.middleware.ts`](src/middlewares/rate-limit.middleware.ts): Pembersihan berkala entri kedaluwarsa (`MAX_BUCKETS = 10_000`).
+4. **Kompresi `gzip`, `Cache-Control`, & Pola *On-Demand Facade* `/swagger`**:
+   - [`src/middlewares/performance.middleware.ts`](src/middlewares/performance.middleware.ts): Kompresi `Bun.gzipSync` untuk respons `>= 512 B` serta header `Cache-Control` + `stale-while-revalidate`.
+   - [`src/index.ts`](src/index.ts): Rute `/swagger` menyajikan ringkasan modul API ringan (`lang="id"`, `preconnect` CDN) dan memuat bundel eksternal Scalar (`~1 MB`) secara *lazy* saat tombol **Buka Interactive Scalar UI** ditekan.
+
+### 10.2 Hasil Perbandingan Terukur (`k6` & Google Lighthouse)
+| Metrik Uji | `baseline` | `optimized` | Peningkatan |
+| :--- | :---: | :---: | :---: |
+| **`k6` Throughput (10 VUs, 30s)** | `27,02 req/s` (`850 req`) | **`241,20 req/s` (`7.528 req`)** | **8,93x** |
+| **`k6` Durasi Global (avg / p95)** | `342,54 ms` / `1.345,35 ms` | **`25,52 ms` / `133,45 ms`** | **-92,5% / -90,1%** |
+| **`GET /api/chat/rooms` (tanpa cache)** | `945,40 ms` (`p95 1,68s`) | **`134,52 ms` (`p95 152,8 ms`)** | **-85,8% Avg** |
+| **`GET /api/admin/metrics` / `/api/items`** | `731,07 ms` / `231,46 ms` | **`3,13 ms` / `2,02 ms`** | **-99,6% / -99,1%** |
+| **Transfer Payload per Request (`gzip`)** | `4.686 B/req` | **`1.289 B/req`** | **-72,5%** |
+| **Lighthouse `/swagger` Lokal (Perf / A11y / CLS)** | `47` / `93` / `0,255` | **`100` / `100` / `0`** | **+53 Perf / -100% CLS** |
+| **Lighthouse Cloud `lostnfound.untidar.site` (Perf / LCP)** | `95` / `2,8 s` | **`96` / `2,6 s`** | **+1 Perf / -0,2 s LCP** |
+
+> **Catatan Pengujian Cloud (`https://api-lnf.vercel.app`)**: Hasil mentah uji beban & Lighthouse tersimpan lengkap di [`benchmarks/results/`](benchmarks/results/). Pada domain `*.vercel.app`, traffic generator otomatis `k6` terkena *Vercel Edge Security Checkpoint* (`HTTP 403/429` pada `k6-cloud.txt`), dan audit Lighthouse `/swagger` pasca-deploy pada domain tersebut memicu `429` setelah rangkaian uji dari IP yang sama.
+
+### 10.3 Menjalankan Benchmark Ulang
+```bash
+# 1. Seed dataset benchmark (40 item [BENCH], 15 chat room, 3 akun uji)
+bun benchmarks/seed-bench.ts
+
+# 2. Jalankan server di terminal terpisah
+PORT=5055 bun run start
+
+# 3. Jalankan k6 load test lokal
+BASE_URL=http://127.0.0.1:5055 SUMMARY_PATH=benchmarks/results/optimized/k6-local-summary.json k6 run benchmarks/k6-local.js
+
+# 4. Jalankan audit Google Lighthouse
+npx lighthouse http://127.0.0.1:5055/swagger --chrome-flags="--headless=new --no-sandbox" --output=html --output=json
+
+# 5. (Opsional) Bersihkan data benchmark dari database
+bun benchmarks/seed-bench.ts --cleanup
+```
+
+Dokumentasi laporan lengkap tersedia pada [docs/LaporanOptimasi_Kel04_LostNFound.pdf](docs/LaporanOptimasi_Kel04_LostNFound.pdf).

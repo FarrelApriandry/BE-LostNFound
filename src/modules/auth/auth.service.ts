@@ -8,6 +8,7 @@ import {
   type UserType,
 } from "../../db/schema";
 import { AppError } from "../../utils/response";
+import { markTokenRevoked } from "../../middlewares/auth.middleware";
 import type { RegisterInput, LoginInput, UpdateProfileInput } from "./auth.schema";
 
 export interface PublicProfile {
@@ -163,6 +164,8 @@ export const authService = {
         expiresAt,
       })
       .onConflictDoNothing({ target: revokedTokens.jti });
+
+    markTokenRevoked(jti);
 
     // Prune already-expired revocation rows opportunistically
     await db
